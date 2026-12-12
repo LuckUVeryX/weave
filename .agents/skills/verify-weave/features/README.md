@@ -1,6 +1,6 @@
 # Weave verification map
 
-This directory is the maintained source for verifying the user-facing behavior of the Weave session-watch RPC bridge and its React client. Read this index before driving, then use the matching feature file as the recipe.
+This directory covers user-facing verification for the Weave session-watch RPC bridge and its Effect UI client. Read this index first, then use the matching feature file.
 
 ## Baseline preconditions
 

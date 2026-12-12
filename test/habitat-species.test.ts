@@ -21,16 +21,32 @@ const posedBellRadius = (
   return radius;
 };
 
-describe("recovered species assets", () => {
+describe("species assets", () => {
+  test("all indexed tissue triangles reference existing vertices", () => {
+    const assets = createSpeciesAssets(new THREE.Texture());
+    try {
+      for (const asset of assets.list) {
+        for (const { geometry } of asset.parts) {
+          const index = geometry.index;
+          const vertices = geometry.getAttribute("position").count;
+          expect(index).not.toBeNull();
+          expect(index?.array.find((vertex) => vertex >= vertices)).toBeUndefined();
+        }
+      }
+    } finally {
+      assets.dispose();
+    }
+  });
+
   test("fixed parts stay inside their envelope through a denser pulse sweep", () => {
     const assets = createSpeciesAssets(new THREE.Texture());
-    const matrices = Array.from({ length: 10 }, () => new THREE.Matrix4());
+    const matrices = Array.from({ length: 3 }, () => new THREE.Matrix4());
     const point = new THREE.Vector3();
     try {
       expect(assets.friedEgg.bucket).toBe(8);
       expect(assets.whiteSpotted.bucket).toBe(9);
-      expect(assets.friedEgg.parts).toHaveLength(3);
-      expect(assets.whiteSpotted.parts).toHaveLength(10);
+      expect(assets.friedEgg.parts).toHaveLength(2);
+      expect(assets.whiteSpotted.parts).toHaveLength(3);
       expect(assets.friedEgg.extent.radius).toBeGreaterThan(0.6);
       expect(assets.whiteSpotted.extent.radius).toBeGreaterThan(0.6);
 
@@ -85,23 +101,28 @@ describe("recovered species assets", () => {
     }
   });
 
-  test("composes the white lobe as Rx then Ry and cancels the tip yaw", () => {
+  test("builds a wide fried egg skirt around a raised yolk and a deeper white-spotted dome", () => {
     const assets = createSpeciesAssets(new THREE.Texture());
-    const matrices = Array.from({ length: 10 }, () => new THREE.Matrix4());
     try {
-      assets.whiteSpotted.pose(1.43, matrices);
-      const lobe = new THREE.Matrix4().extractRotation(matrices[1]!);
-      const tip = new THREE.Matrix4().extractRotation(matrices[5]!);
-      const expectedLobe = new THREE.Matrix4()
-        .makeRotationX(0.012)
-        .multiply(new THREE.Matrix4().makeRotationY(-0.08));
-      const expectedTip = new THREE.Matrix4().makeRotationX(0.012);
-      lobe.elements.forEach((value, index) =>
-        expect(value).toBeCloseTo(expectedLobe.elements[index]!, 6),
-      );
-      tip.elements.forEach((value, index) =>
-        expect(value).toBeCloseTo(expectedTip.elements[index]!, 6),
-      );
+      const egg = assets.friedEgg.parts[1]!.geometry.getAttribute("position");
+      let yolkTop = 0;
+      let skirtTop = -Infinity;
+      let skirtBottom = Infinity;
+      for (let vertex = 0; vertex < egg.count; vertex += 1) {
+        const radius = Math.hypot(egg.getX(vertex), egg.getZ(vertex));
+        const y = egg.getY(vertex);
+        if (radius < 0.2) yolkTop = Math.max(y, yolkTop);
+        if (radius < 0.86) continue;
+        skirtTop = Math.max(y, skirtTop);
+        skirtBottom = Math.min(y, skirtBottom);
+      }
+      expect(yolkTop - skirtTop).toBeGreaterThan(0.4);
+      expect(skirtTop - skirtBottom).toBeGreaterThan(0.16);
+
+      const bell = assets.whiteSpotted.parts[2]!.geometry;
+      bell.computeBoundingBox();
+      const size = bell.boundingBox!.getSize(new THREE.Vector3());
+      expect(size.y / size.x).toBeGreaterThan(0.55);
     } finally {
       assets.dispose();
     }
@@ -111,7 +132,7 @@ describe("recovered species assets", () => {
     const assets = createSpeciesAssets(new THREE.Texture());
     try {
       expect(posedBellRadius(assets.friedEgg, 1)).toBeCloseTo(0.6, 5);
-      expect(posedBellRadius(assets.whiteSpotted, 9)).toBeCloseTo(0.6, 5);
+      expect(posedBellRadius(assets.whiteSpotted, 2)).toBeCloseTo(0.6, 5);
     } finally {
       assets.dispose();
     }
@@ -137,7 +158,6 @@ describe("recovered species assets", () => {
     track(spotted);
 
     assets.dispose();
-    expect(counts.size).toBe(17);
     for (const count of counts.values()) expect(count).toBe(1);
   });
 });

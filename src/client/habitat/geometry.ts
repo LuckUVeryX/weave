@@ -1,6 +1,6 @@
 import * as THREE from "three/webgpu";
 
-import { BELL_SCALE, createBell, updateBell } from "./bell.ts";
+import { BELL_SCALE, beat, createBell, updateBell } from "./bell.ts";
 import type { Bell } from "./bell.ts";
 import { TAU } from "./constants.ts";
 
@@ -11,19 +11,16 @@ export interface JellyDetail {
   readonly armColumns: number;
 }
 
-const DETAIL_SESSION_LIMITS = { high: 40, medium: 120, low: 280 };
+const HIGH_DETAIL = { rows: 24, cols: 72, armStations: 12, armColumns: 13 };
+const MEDIUM_DETAIL = { rows: 18, cols: 52, armStations: 10, armColumns: 11 };
+const LOW_DETAIL = { rows: 14, cols: 40, armStations: 8, armColumns: 9 };
+const CROWDED_DETAIL = { rows: 11, cols: 32, armStations: 6, armColumns: 7 };
 
 export const detailFor = (count: number): JellyDetail => {
-  if (count <= DETAIL_SESSION_LIMITS.high) {
-    return { rows: 48, cols: 192, armStations: 18, armColumns: 21 };
-  }
-  if (count <= DETAIL_SESSION_LIMITS.medium) {
-    return { rows: 32, cols: 120, armStations: 14, armColumns: 15 };
-  }
-  if (count <= DETAIL_SESSION_LIMITS.low) {
-    return { rows: 20, cols: 84, armStations: 11, armColumns: 11 };
-  }
-  return { rows: 12, cols: 36, armStations: 6, armColumns: 7 };
+  if (count <= 40) return HIGH_DETAIL;
+  if (count <= 120) return MEDIUM_DETAIL;
+  if (count <= 280) return LOW_DETAIL;
+  return CROWDED_DETAIL;
 };
 
 export interface Extent {
@@ -46,14 +43,14 @@ export interface PhaseGeometry {
 }
 
 const ARM_LAYOUT = [
-  { angle: 0.3, length: 0.7, width: 0.2, radius: 0.29, seed: 1 },
-  { angle: 1.87, length: 0.64, width: 0.19, radius: 0.29, seed: 2 },
-  { angle: 3.44, length: 0.68, width: 0.2, radius: 0.29, seed: 3 },
-  { angle: 5.01, length: 0.62, width: 0.19, radius: 0.29, seed: 4 },
+  { angle: 0.3, length: 0.51, width: 0.14, radius: 0.22, seed: 1 },
+  { angle: 1.87, length: 0.45, width: 0.13, radius: 0.22, seed: 2 },
+  { angle: 3.44, length: 0.49, width: 0.145, radius: 0.22, seed: 3 },
+  { angle: 5.01, length: 0.47, width: 0.13, radius: 0.22, seed: 4 },
 ] as const;
 const ARM_DEPTH = 0.064;
-const ARM_ORIGIN_Y = -0.08;
-const ARM_PULSE = { lift: 0.018, tilt: 0.028, swing: 0.035, roll: 0.025, lag: 0.05 };
+const ARM_ORIGIN_Y = 0.15;
+const ARM_PULSE = { lift: 0.045, tilt: 0.045, swing: 0.096, roll: 0.054, lag: 0.1 };
 
 const shellIndex = (rows: number, cols: number): Array<number> => {
   const index: Array<number> = [];
@@ -64,7 +61,8 @@ const shellIndex = (rows: number, cols: number): Array<number> => {
       const b = row * cols + nextColumn;
       const c = (row + 1) * cols + column;
       const d = (row + 1) * cols + nextColumn;
-      index.push(a, c, b, b, c, d);
+      if (row === 0) index.push(a, c, d);
+      else index.push(a, c, b, b, c, d);
     }
   }
   return index;
@@ -87,7 +85,7 @@ const buildArms = (detail: JellyDetail, turns: number): THREE.BufferGeometry => 
   const wave = Math.sin(turns * TAU);
   const group = new THREE.Matrix4()
     .makeRotationX(wave * ARM_PULSE.tilt)
-    .setPosition(0, wave * ARM_PULSE.lift * BELL_SCALE, 0);
+    .setPosition(0, beat(turns - ARM_PULSE.lag) * ARM_PULSE.lift * BELL_SCALE, 0);
   const scratch = new THREE.Vector3();
   const matrix = new THREE.Matrix4();
   const quaternion = new THREE.Quaternion();
@@ -97,7 +95,7 @@ const buildArms = (detail: JellyDetail, turns: number): THREE.BufferGeometry => 
 
   for (let armIndex = 0; armIndex < ARM_LAYOUT.length; armIndex += 1) {
     const arm = ARM_LAYOUT[armIndex]!;
-    const lag = Math.sin((turns - ARM_PULSE.lag) * TAU);
+    const lag = Math.sin((turns - ARM_PULSE.lag) * TAU + armIndex * 0.4);
     const rootX = Math.cos(arm.angle) * arm.radius;
     const rootZ = Math.sin(arm.angle) * arm.radius;
     const baseX = rootZ * 0.18;
@@ -117,8 +115,8 @@ const buildArms = (detail: JellyDetail, turns: number): THREE.BufferGeometry => 
       const z = lobePositions.getZ(vertex);
       const t = (1 - y) / 2;
       const envelope = Math.sin(t * Math.PI);
-      const fold = Math.sin(x * 4.2 + t * 4.5 + arm.seed) * 0.055 * envelope;
-      const curl = 0.1 * t * t;
+      const fold = Math.sin(x * 4.2 + t * 7 + arm.seed) * 0.044 * envelope;
+      const curl = (0.11 + lag * 0.036) * t * t;
       scratch.set(
         (x * arm.width * (0.84 + 0.16 * t) + Math.sin(t * Math.PI * 1.2) * 0.035) * BELL_SCALE,
         (-t * arm.length + Math.sin(x * Math.PI) * 0.025 * envelope) * BELL_SCALE,
@@ -211,15 +209,19 @@ export const createPhaseGeometry = (
 const PHASE_PARTS = ["bell", "arms"] as const;
 
 export const linkPhaseMorph = (current: PhaseGeometry, next: PhaseGeometry): void => {
+  const interpolateNormals =
+    current.bell.getAttribute("position").count > CROWDED_DETAIL.rows * CROWDED_DETAIL.cols;
   for (const part of PHASE_PARTS) {
     const geometry = current[part];
-    const base = geometry.getAttribute("position");
-    const target = next[part].getAttribute("position");
-    const from = base.array;
-    const to = target.array;
-    const delta = new Float32Array(from.length);
-    for (let index = 0; index < delta.length; index += 1) delta[index] = to[index]! - from[index]!;
-    geometry.morphAttributes.position = [new THREE.BufferAttribute(delta, 3)];
+    for (const name of ["position", "normal"] as const) {
+      if (name === "normal" && !interpolateNormals) continue;
+      const from = geometry.getAttribute(name).array;
+      const to = next[part].getAttribute(name).array;
+      const delta = new Float32Array(from.length);
+      for (let index = 0; index < delta.length; index += 1)
+        delta[index] = to[index]! - from[index]!;
+      geometry.morphAttributes[name] = [new THREE.BufferAttribute(delta, 3)];
+    }
     geometry.morphTargetsRelative = true;
   }
 };

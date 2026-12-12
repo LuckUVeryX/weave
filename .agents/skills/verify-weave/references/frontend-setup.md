@@ -1,6 +1,6 @@
 # Frontend setup
 
-The production React client renders the WebGPU habitat with `three/webgpu`.
+The production Effect UI client renders the WebGPU habitat with `three/webgpu`.
 Use [Client habitat UI](../features/client-sessions-ui.md) for live behavior and
 [Three.js validation](./threejs-validation.md) for coverage limits.
 

@@ -4,7 +4,6 @@ import { ORBIT_SECONDS, TAU } from "./constants.ts";
 
 const FLOW = {
   referenceOrbitSeconds: 168,
-  reversalSeconds: 2.8,
   vorticitySampleDistance: 0.14,
   coreSpeedFraction: 0.68,
   shoulderSpeedFraction: 0.32,
@@ -29,7 +28,6 @@ const EDDY = {
 };
 const RADIAL_BREATH = {
   speed: 0.008,
-  lobes: 2,
   radiansPerSecond: 0.07,
   depthRadiansPerUnit: 0.35,
   coreFraction: 0.4,
@@ -68,8 +66,6 @@ export class Water {
   readonly omega0: number;
   readonly flowScale: number;
   time = 0;
-  flow = -1;
-  target = -1;
   readonly kreisel: {
     readonly radius: number;
     readonly halfDepth: number;
@@ -113,15 +109,8 @@ export class Water {
     return out;
   }
 
-  setFlow(name: "cw" | "ccw"): void {
-    this.target = name === "ccw" ? 1 : -1;
-  }
-
   advance(dt: number): void {
     this.time += dt;
-    const ease = 1 - Math.exp(-dt / FLOW.reversalSeconds);
-    this.flow += (this.target - this.flow) * ease;
-    if (Math.abs(this.target - this.flow) < 1e-5) this.flow = this.target;
   }
 
   velocityAt(x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
@@ -137,10 +126,12 @@ export class Water {
   }
 
   private sample(x: number, y: number, z: number): void {
-    const r = Math.hypot(x, y);
+    const r = Math.sqrt(x * x + y * y);
     const inv = r > 1e-5 ? 1 / r : 0;
-    const tx = -y * inv;
-    const ty = x * inv;
+    const rx = x * inv;
+    const ry = y * inv;
+    const tx = -ry;
+    const ty = rx;
     const rr = r / this.radius;
 
     const profile =
@@ -148,12 +139,12 @@ export class Water {
         FLOW.shoulderSpeedFraction *
           smoothstep(FLOW.shoulderStartRadiusFraction, FLOW.shoulderEndRadiusFraction, rr)) *
       (1 - FLOW.rimSlowdown * smoothstep(FLOW.rimStartRadiusFraction, 1.0, rr));
-    const speed = this.omega0 * this.flow * profile * r;
+    const speed = -this.omega0 * profile * r;
 
     let vx = tx * speed;
     let vy = ty * speed;
 
-    const amp = EDDY.amplitude * this.flowScale * this.flow * profile;
+    const amp = -EDDY.amplitude * this.flowScale * profile;
     const p1 = EDDY.xPhaseRadians + this.time * EDDY.xRadiansPerSecond;
     const p2 = EDDY.yPhaseRadians - this.time * EDDY.yRadiansPerSecond;
     const p3 = EDDY.zPhaseRadians + this.time * EDDY.zRadiansPerSecond;
@@ -165,18 +156,18 @@ export class Water {
     vx += amp * sx * cy * EDDY.yRadiansPerUnit * cz;
     vy += -amp * cx * EDDY.xRadiansPerUnit * sy * cz;
 
-    const angle = Math.atan2(y, x);
+    const phase =
+      z * RADIAL_BREATH.depthRadiansPerUnit - this.time * RADIAL_BREATH.radiansPerSecond;
+    const sin2Theta = 2 * rx * ry;
+    const cos2Theta = rx * rx - ry * ry;
+    const twoLobeWave = sin2Theta * Math.cos(phase) + cos2Theta * Math.sin(phase);
     const breathScale =
       RADIAL_BREATH.speed *
       this.flowScale *
-      Math.sin(
-        RADIAL_BREATH.lobes * angle -
-          this.time * RADIAL_BREATH.radiansPerSecond +
-          z * RADIAL_BREATH.depthRadiansPerUnit,
-      ) *
+      twoLobeWave *
       (RADIAL_BREATH.coreFraction + RADIAL_BREATH.rimFraction * rr);
-    vx += x * inv * breathScale;
-    vy += y * inv * breathScale;
+    vx += rx * breathScale;
+    vy += ry * breathScale;
 
     let vz =
       DEPTH_DRIFT.speed *
@@ -188,9 +179,9 @@ export class Water {
       ) *
       (1 - DEPTH_DRIFT.rimSlowdown * smoothstep(DEPTH_DRIFT.rimStartRadiusFraction, 1, rr));
 
-    const wall = this.kreisel.wallAt(x, y, z, 0, 0, this.probe);
     let damp = 1;
-    if (wall.signed < FLOW.wallMargin) {
+    if (this.radius - r < FLOW.wallMargin || this.halfDepth - Math.abs(z) < FLOW.wallMargin) {
+      const wall = this.kreisel.wallAt(x, y, z, 0, 0, this.probe);
       const k = 1 - smoothstep(0, FLOW.wallMargin, Math.max(0, wall.signed));
       const outward = vx * wall.nx + vy * wall.ny + vz * wall.nz;
       if (outward > 0) {

@@ -5,7 +5,7 @@ description: "Drive the real Weave session-watch RPC server against a controlled
 
 # Verify Weave
 
-Weave is a read-only bridge over OpenCode sessions. `bun run serve` exposes an NDJSON watch at `POST /rpc`; the React client subscribes to it. Each `SessionFeed` contains ordered source groups. Each source owns its SSE, seeded projection, and retry budget for the process lifetime, including periods with zero viewers. The single-source fixtures use group id `local`. This skill drives the real server through the native client built from `Group` in `src/shared/rpc.ts`, with a fake only at OpenCode's HTTP and event-SSE boundary. The client feature uses `bun run dev:mock` to own that fake, real server, and Vite client.
+Weave is a read-only bridge over OpenCode sessions. `bun run serve` exposes an NDJSON watch at `POST /rpc`. The Effect UI client subscribes to it. Each `SessionFeed` contains ordered source groups. Each source owns its SSE, seeded projection, and retry budget for the process lifetime, including periods with zero viewers. The single-source fixtures use group id `local`. This skill drives the real server through the native client built from `Group` in `src/shared/rpc.ts`, with a fake only at OpenCode's HTTP and event-SSE boundary. The client feature uses `bun run dev:mock` to own that fake, real server, and Vite client.
 
 Read `features/README.md` first. Use one feature file as the recipe for the behavior you need to prove. The commands below use the legacy single `local` source. For explicit multi-source configuration and isolation, also run [Multiple sources](features/multi-source.md).
 
@@ -59,18 +59,19 @@ RUN=$(mktemp -d "$TMPDIR/weave-client-ui.XXXXXX")
 bun .agents/skills/verify-weave/harness/client-ui.ts --worktree "$PWD" --run "$RUN"
 ```
 
-The React client is the Kreisel habitat, so this is a habitat RPC smoke, not UI
-acceptance. The helper starts `bun run dev:mock`, reads its `DEV_READY` URLs, and
+The client smoke checks the Kreisel habitat against the real RPC. The helper
+starts `bun run dev:mock`, reads its `DEV_READY` URLs, and
 drives headless Chrome through live feed updates, departures, returns, specimen
 selection, a built preview, actual App teardown, and source recovery.
 Preview builds stay inside the run directory. Animal counts and poses come from
 the development inspection hook, which the built preview must not expose.
 
-The page at `/test/harness/scene.html` mounts the actual `App` under StrictMode
-and `RegistryProvider`. The browser checks WebGPU rendering, CSS resize, model
-retention, and three mount/unmount cycles. It observes native GPU device
-destruction, disposal events, zeroed engine resources, removed canvases, and
-stopped rendering. One RPC POST remains alive through a persistent feed consumer.
+The page at `/test/harness/scene.html` mounts the actual `App` as a child of an
+Effect UI component that shares its atom registry. The browser checks WebGPU
+rendering, CSS resize, model retention, and three mount and unmount cycles.
+It observes native GPU device destruction, disposal events, zeroed engine
+resources, removed canvases, and stopped rendering. One RPC POST remains alive
+through a persistent feed consumer.
 This is not a driver-memory measurement or a long-run leak test.
 
 The helper stops only processes it started, on success and failure. It uses
@@ -166,7 +167,7 @@ Cleanup never deletes evidence. It never kills by process name or by broad port 
 ## Frontend references
 
 [Frontend setup](./references/frontend-setup.md) records the rerunnable static,
-development, and production-preview checks for the React shell. Live client
+development, and production-preview checks for the Effect UI client. Live client
 behavior belongs to the [client sessions UI](./features/client-sessions-ui.md)
 feature.
 

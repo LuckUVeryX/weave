@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { projectFeed, scaleFactor } from "../src/client/habitat/model.ts";
-import type { CreatureModel, HabitatModel } from "../src/client/habitat/model.ts";
+import type { HabitatModel } from "../src/client/habitat/model.ts";
 import type {
   SessionFeed,
   SessionView,
@@ -13,7 +13,7 @@ const session = (id: string, overrides: Partial<SessionView> = {}): SessionView 
   id,
   title: `Session ${id}`,
   time: { created: 1_700_000_000_000, updated: 1_700_000_100_000 },
-  location: { directory: `/Users/mira/Code/${id}` },
+  location: { directory: `/work/${id}` },
   status: "idle",
   attention: { permissions: 0, questions: 0 },
   ...overrides,
@@ -28,9 +28,6 @@ const group = (
 const feed = (sessions: ReadonlyArray<SessionView>, source = "local"): SessionFeed => [
   group(source, sessions),
 ];
-
-const byKey = (creatures: ReadonlyArray<CreatureModel>): Map<string, CreatureModel> =>
-  new Map(creatures.map((creature) => [creature.key, creature]));
 
 describe("habitat model", () => {
   test("keys are source plus session id and idle sessions are included", () => {
@@ -47,10 +44,20 @@ describe("habitat model", () => {
       "local:ses_orphan",
       "local:ses_root",
     ]);
-    expect(byKey(model.creatures).get("local:ses_child")?.parentKey).toBe("local:ses_root");
-    expect(byKey(model.creatures).get("local:ses_orphan")?.parentKey).toBeUndefined();
-    expect(byKey(model.creatures).get("local:ses_root")?.parentKey).toBeUndefined();
-    expect(byKey(model.creatures).get("local:ses_child")?.session.status).toBe("idle");
+    expect(model.creaturesByKey.get("local:ses_child")?.parentKey).toBe("local:ses_root");
+    expect(model.creaturesByKey.get("local:ses_orphan")?.parentKey).toBeUndefined();
+    expect(model.creaturesByKey.get("local:ses_root")?.parentKey).toBeUndefined();
+    expect(model.creaturesByKey.get("local:ses_child")?.session.status).toBe("idle");
+  });
+
+  test("scene ordering and session lookup share one projection per feed", () => {
+    const sessions = feed([session("b"), session("a")]);
+    const projection = projectFeed(sessions);
+    const { creaturesByKey } = projection;
+
+    expect(projectFeed(sessions)).toBe(projection);
+    expect([...creaturesByKey.keys()]).toEqual(["local:a", "local:b"]);
+    expect(creaturesByKey.get("local:a")).toBe(projection.creatures[0]);
   });
 
   test("a same-id session in another source is not the parent", () => {
@@ -66,7 +73,7 @@ describe("habitat model", () => {
         sessions: [session("child", { parentID: "root" })],
       },
     ]);
-    const creatures = byKey(model.creatures);
+    const creatures = model.creaturesByKey;
     expect(creatures.get("one:child")?.parentKey).toBe("one:root");
     expect(creatures.get("two:child")?.parentKey).toBeUndefined();
     expect(creatures.size).toBe(3);
@@ -80,7 +87,7 @@ describe("habitat model", () => {
         session("ses_child_b", { parentID: "ses_root" }),
       ]),
     );
-    const root = byKey(model.creatures).get("local:ses_root");
+    const root = model.creaturesByKey.get("local:ses_root");
     const children = model.creatures.filter((creature) => creature.parentKey !== undefined);
 
     if (root === undefined) throw new Error("Expected the root in the projected model.");
@@ -104,7 +111,7 @@ describe("jelly species", () => {
   test("six feed positions cycle through the three species", () => {
     const ids = ["a", "b", "c", "d", "e", "f"];
     const model = projectFeed(ids.map((id) => group(id, [session("ses")])));
-    const creatures = byKey(model.creatures);
+    const creatures = model.creaturesByKey;
 
     expect(creatures.size).toBe(6);
     expect(ids.map((id) => creatures.get(`${id}:ses`)?.species)).toEqual([
@@ -122,7 +129,7 @@ describe("jelly species", () => {
       group("one", [session("root"), session("child", { parentID: "root" })]),
       group("two", [session("root"), session("child", { parentID: "root" })]),
     ]);
-    const creatures = byKey(model.creatures);
+    const creatures = model.creaturesByKey;
 
     expect(creatures.get("one:root")?.species).toBe("moon");
     expect(creatures.get("one:child")?.species).toBe("moon");
@@ -134,17 +141,17 @@ describe("jelly species", () => {
     const model = projectFeed([
       group("empty", []),
       group("offline", [], { kind: "unavailable" }),
-      group("iu", [session("ses")]),
+      group("east", [session("ses")]),
     ]);
 
     expect(model.creatures).toHaveLength(1);
-    expect(byKey(model.creatures).get("iu:ses")?.species).toBe("white-spotted");
+    expect(model.creaturesByKey.get("east:ses")?.species).toBe("white-spotted");
   });
 
   test("a lone source at position zero is the moon jelly regardless of its id", () => {
-    const model = projectFeed(feed([session("ses")], "iu"));
+    const model = projectFeed(feed([session("ses")], "east"));
 
-    expect(byKey(model.creatures).get("iu:ses")?.species).toBe("moon");
+    expect(model.creaturesByKey.get("east:ses")?.species).toBe("moon");
   });
 
   test("reordering sources changes species without changing creature keys", () => {
@@ -157,9 +164,9 @@ describe("jelly species", () => {
     const reversed = projectFeed([alpha, zed]);
 
     expect(keysOf(reversed)).toEqual(keysOf(forward));
-    expect(byKey(forward.creatures).get("zed:ses")?.species).toBe("moon");
-    expect(byKey(forward.creatures).get("alpha:ses")?.species).toBe("fried-egg");
-    expect(byKey(reversed.creatures).get("alpha:ses")?.species).toBe("moon");
-    expect(byKey(reversed.creatures).get("zed:ses")?.species).toBe("fried-egg");
+    expect(forward.creaturesByKey.get("zed:ses")?.species).toBe("moon");
+    expect(forward.creaturesByKey.get("alpha:ses")?.species).toBe("fried-egg");
+    expect(reversed.creaturesByKey.get("alpha:ses")?.species).toBe("moon");
+    expect(reversed.creaturesByKey.get("zed:ses")?.species).toBe("fried-egg");
   });
 });

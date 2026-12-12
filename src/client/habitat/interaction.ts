@@ -1,10 +1,13 @@
+import { Schema } from "effect";
 import type { CreatureModel } from "./model.ts";
 
-interface Interaction {
-  readonly openedKey: string | undefined;
-  readonly focusedKey: string | undefined;
-  readonly hoveredKey: string | undefined;
-}
+export const Interaction = Schema.Struct({
+  openedKey: Schema.UndefinedOr(Schema.String),
+  focusedKey: Schema.UndefinedOr(Schema.String),
+  hoveredKey: Schema.UndefinedOr(Schema.String),
+});
+
+type Interaction = typeof Interaction.Type;
 
 type Action =
   | { readonly kind: "focus" | "blur"; readonly key: string }
@@ -34,7 +37,7 @@ export function reduceInteraction(state: Interaction, action: Action): Interacti
     case "blur":
       return state.focusedKey === action.key ? { ...state, focusedKey: undefined } : state;
     case "hover":
-      return { ...state, hoveredKey: action.key };
+      return state.hoveredKey === action.key ? state : { ...state, hoveredKey: action.key };
     case "toggle":
       return { ...state, openedKey: state.openedKey === action.key ? undefined : action.key };
     case "close":

@@ -3,7 +3,6 @@ import { expect, test } from "vitest";
 
 import { BEAT_SECONDS } from "../src/client/habitat/constants.ts";
 import { PHASE_BUCKETS } from "../src/client/habitat/geometry.ts";
-import { detailFor } from "../src/client/habitat/geometry.ts";
 import { Kreisel } from "../src/client/habitat/kreisel.ts";
 import { projectFeed } from "../src/client/habitat/model.ts";
 import { School } from "../src/client/habitat/school.ts";
@@ -15,8 +14,6 @@ test.each(["same bucket", "reentered phase buckets"])("picks published positions
   const school = new School({
     scene,
     water: new Water(kreisel),
-    capacity: 64,
-    detail: detailFor(1),
     reduced: true,
     clover: new THREE.Texture(),
     spotted: new THREE.Texture(),
@@ -64,14 +61,12 @@ test.each(["same bucket", "reentered phase buckets"])("picks published positions
   }
 });
 
-test.each(["iu", "mj"])("picks a %s body in its static species bucket", (source) => {
+test.each(["east", "west"])("picks a %s body in its static species bucket", (source) => {
   const scene = new THREE.Scene();
   const kreisel = new Kreisel(scene);
   const school = new School({
     scene,
     water: new Water(kreisel),
-    capacity: 64,
-    detail: detailFor(1),
     reduced: true,
     clover: new THREE.Texture(),
     spotted: new THREE.Texture(),
@@ -79,7 +74,7 @@ test.each(["iu", "mj"])("picks a %s body in its static species bucket", (source)
   const key = `${source}:moving`;
   try {
     const empties =
-      source === "iu"
+      source === "east"
         ? [{ id: "empty", sessions: [] }]
         : [
             { id: "empty-a", sessions: [] },

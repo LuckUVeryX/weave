@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 
 import type { Extent } from "../geometry.ts";
 
-export interface SpeciesPart {
+interface SpeciesPart {
   readonly geometry: THREE.BufferGeometry;
   readonly material: THREE.Material;
 }
@@ -125,59 +125,86 @@ export const createSpeciesAsset = (species: StudySpecies): SpeciesAsset => {
   };
 };
 
-export const arcProfile = (
-  points: ReadonlyArray<readonly [number, number]>,
-): ReadonlyArray<number> => {
+export type Profile = ReadonlyArray<readonly [radius: number, height: number]>;
+
+export const arcProfile = (profile: Profile): ReadonlyArray<number> => {
   const cumulative = [0];
   let total = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    const [x0, y0] = points[index - 1]!;
-    const [x1, y1] = points[index]!;
+  for (let index = 1; index < profile.length; index += 1) {
+    const [x0, y0] = profile[index - 1]!;
+    const [x1, y1] = profile[index]!;
     total += Math.hypot(x1 - x0, y1 - y0);
     cumulative.push(total);
   }
   return cumulative.map((value) => value / (total === 0 ? 1 : total));
 };
 
-export const latheGeometry = (
-  points: ReadonlyArray<readonly [number, number]>,
-  arc: ReadonlyArray<number>,
-  segments: number,
-): THREE.LatheGeometry => {
-  const geometry = new THREE.LatheGeometry(
-    points.map(([x, y]) => new THREE.Vector2(x, y)),
-    segments,
-  );
-  const uv = geometry.getAttribute("uv");
-  const rows = points.length;
-  for (let index = 0; index < uv.count; index += 1) {
-    uv.setY(index, arc[index % rows]!);
-  }
-  uv.needsUpdate = true;
-  return geometry;
-};
+export const profileGeometry = ({
+  profile,
+  sides,
+  arc,
+  shape,
+}: {
+  readonly profile: Profile;
+  readonly sides: number;
+  readonly arc?: ReadonlyArray<number>;
+  readonly shape?: (point: THREE.Vector3, angle: number, row: number) => void;
+}): THREE.BufferGeometry => {
+  const positions: Array<number> = [];
+  const uvs: Array<number> = [];
+  const indices: Array<number> = [];
+  const starts: Array<number> = [];
+  const normal = new THREE.Vector3();
+  for (const [row, [radius, y]] of profile.entries()) {
+    const start = positions.length / 3;
+    starts.push(start);
+    const columns = radius === 0 && arc === undefined ? 1 : sides + Number(arc !== undefined);
+    for (let side = 0; side < columns; side += 1) {
+      const angle = ((side % sides) / sides) * Math.PI * 2;
+      point.set(radius * Math.sin(angle), y, radius * Math.cos(angle));
+      shape?.(point, angle, row);
+      positions.push(point.x, point.y, point.z);
+      if (arc !== undefined) uvs.push(side / sides, arc[row]!);
+    }
 
-export const warpRim = (
-  geometry: THREE.BufferGeometry,
-  options: { waves: number; radial: number; vertical: number; phase?: number; from?: number },
-): void => {
-  const { waves, radial, vertical, phase = 0, from = 0.7 } = options;
-  const positions = geometry.getAttribute("position");
-  const uvs = geometry.getAttribute("uv");
-  for (let index = 0; index < positions.count; index += 1) {
-    point.fromBufferAttribute(positions, index);
-    const strength = THREE.MathUtils.smoothstep(uvs.getY(index), from, 1);
-    const angle = Math.atan2(point.x, point.z);
-    const scale = 1 + Math.cos(angle * waves + phase) * radial * strength;
-    positions.setXYZ(
-      index,
-      point.x * scale,
-      point.y + Math.cos(angle * waves + phase + 0.8) * vertical * strength,
-      point.z * scale,
-    );
+    if (row === 0) continue;
+    const previous = starts[row - 1]!;
+    const upperPole = profile[row - 1]![0] === 0;
+    const lowerPole = radius === 0;
+    for (let side = 0; side < sides; side += 1) {
+      const next = arc === undefined ? (side + 1) % sides : side + 1;
+      const a = previous + (upperPole && arc === undefined ? 0 : side);
+      const b = previous + next;
+      const c = start + (lowerPole && arc === undefined ? 0 : side);
+      const d = start + (lowerPole && arc === undefined ? 0 : next);
+      if (!lowerPole) indices.push(a, c, d);
+      if (!upperPole) indices.push(a, d, b);
+    }
   }
-  positions.needsUpdate = true;
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  if (arc !== undefined) {
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    const normals = geometry.getAttribute("normal");
+    for (const [row, start] of starts.entries()) {
+      if (profile[row]![0] === 0) {
+        for (let side = 0; side <= sides; side += 1) {
+          normals.setXYZ(start + side, 0, row === 0 ? 1 : -1, 0);
+        }
+      } else {
+        normal
+          .fromBufferAttribute(normals, start)
+          .add(point.fromBufferAttribute(normals, start + sides))
+          .normalize();
+        normals.setXYZ(start, normal.x, normal.y, normal.z);
+        normals.setXYZ(start + sides, normal.x, normal.y, normal.z);
+      }
+    }
+  }
+  return geometry;
 };
 
 export const applyVertexColors = (

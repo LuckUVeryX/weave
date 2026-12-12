@@ -51,7 +51,7 @@ const parts = (scene: THREE.Scene): Array<THREE.InstancedMesh> =>
     (child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh,
   );
 
-const BUCKET_PARTS = [2, 2, 2, 2, 2, 2, 2, 2, 3, 10] as const;
+const BUCKET_PARTS = [2, 2, 2, 2, 2, 2, 2, 2, 2, 3] as const;
 
 const bucketStart = (bucket: number): number =>
   BUCKET_PARTS.slice(0, bucket).reduce((total, count) => total + count, 0);
@@ -68,8 +68,6 @@ const schoolWith = (spotted: THREE.Texture = new THREE.Texture()) => {
     school: new School({
       scene,
       water,
-      capacity: 64,
-      detail: detailFor(0),
       reduced: true,
       clover: new THREE.Texture(),
       spotted,
@@ -77,7 +75,9 @@ const schoolWith = (spotted: THREE.Texture = new THREE.Texture()) => {
   };
 };
 
-const rowIsZeroScale = (array: Float32Array, row: number): boolean => {
+type MatrixArray = THREE.InstancedMesh["instanceMatrix"]["array"];
+
+const rowIsZeroScale = (array: MatrixArray, row: number): boolean => {
   for (let index = row * 16; index < row * 16 + 16; index += 1) {
     const expected = index === row * 16 + 15 ? 1 : 0;
     if (array[index] !== expected) return false;
@@ -85,7 +85,7 @@ const rowIsZeroScale = (array: Float32Array, row: number): boolean => {
   return true;
 };
 
-const rowOf = (array: Float32Array, row: number): Array<number> =>
+const rowOf = (array: MatrixArray, row: number): Array<number> =>
   Array.from(array.slice(row * 16, row * 16 + 16));
 
 const attribute = (mesh: THREE.InstancedMesh, name: string): THREE.InstancedBufferAttribute =>
@@ -94,11 +94,11 @@ const attribute = (mesh: THREE.InstancedMesh, name: string): THREE.InstancedBuff
 const isSpecimen = (mesh: THREE.InstancedMesh): boolean => mesh.layers.isEnabled(SPECIMEN_LAYER);
 
 const specimenParts = (scene: THREE.Scene): Array<THREE.InstancedMesh> =>
-  parts(scene).filter(isSpecimen);
+  parts(scene).filter((mesh) => isSpecimen(mesh) && mesh.visible);
 
 describe("school phase morph", () => {
   test("a full influence lands exactly on the next bucket geometry", () => {
-    const detail = detailFor(1000);
+    const detail = detailFor(121);
     const instances = createInstanceAttributes(1);
     const first = createPhaseGeometry(detail, 0, instances);
     const second = createPhaseGeometry(detail, 1 / 8, instances);
@@ -106,16 +106,16 @@ describe("school phase morph", () => {
 
     for (const name of ["bell", "arms"] as const) {
       const geometry = first[name];
-      const base = geometry.getAttribute("position");
-      const target = second[name].getAttribute("position");
-      const delta = geometry.morphAttributes.position?.[0];
       expect(geometry.morphTargetsRelative).toBe(true);
-      expect(delta).toBeDefined();
-      const from = base.array;
-      const to = target.array;
-      const morph = delta!.array;
-      for (let index = 0; index < from.length; index += 1) {
-        expect(from[index]! + morph[index]!).toBeCloseTo(to[index]!, 5);
+      for (const attribute of ["position", "normal"] as const) {
+        const from = geometry.getAttribute(attribute).array;
+        const to = second[name].getAttribute(attribute).array;
+        const delta = geometry.morphAttributes[attribute]?.[0];
+        expect(delta).toBeDefined();
+        const morph = delta!.array;
+        for (let index = 0; index < from.length; index += 1) {
+          expect(from[index]! + morph[index]!).toBeCloseTo(to[index]!, 5);
+        }
       }
     }
 
@@ -176,7 +176,7 @@ describe("school instance lifecycle", () => {
     school.syncInstances();
     expect(school.stats().buckets).toEqual(Array.from({ length: 10 }, () => 0));
     expect(school.stats().renderCounts).toEqual(Array.from({ length: 10 }, () => 0));
-    expect(parts(scene)).toHaveLength(29);
+    expect(parts(scene)).toHaveLength(21);
 
     school.applyModel(projectFeed(feed([session("one")])));
     school.syncInstances();
@@ -193,7 +193,7 @@ describe("school instance lifecycle", () => {
     for (const mesh of singleParts) {
       expect(mesh.count).toBe(2);
       expect(mesh.visible).toBe(true);
-      expect(rowIsZeroScale(mesh.instanceMatrix.array as Float32Array, 1)).toBe(true);
+      expect(rowIsZeroScale(mesh.instanceMatrix.array, 1)).toBe(true);
       const fade = mesh.geometry.getAttribute("fade") as THREE.InstancedBufferAttribute;
       expect(fade.array[1]).toBe(0);
       const morph = mesh.morphTexture?.source.data.data as Float32Array;
@@ -213,28 +213,7 @@ describe("school instance lifecycle", () => {
       for (const mesh of bucketParts(scene, bucket)) expect(mesh.count).toBe(renderCount);
     }
 
-    const busy = crowded.buckets.findIndex((count) => count >= 2);
-    expect(busy).toBeGreaterThanOrEqual(0);
-    const key = school.keyAt(busy, 0);
-    expect(key).toBeDefined();
     const meshes = parts(scene);
-    const before = meshes.map((mesh) =>
-      Float32Array.from(mesh.instanceMatrix.array as Float32Array),
-    );
-    let isolated = false;
-    expect(
-      school.isolate(key!, () => {
-        isolated = bucketParts(scene, busy).every((mesh) => {
-          const array = mesh.instanceMatrix.array as Float32Array;
-          return !rowIsZeroScale(array, 0) && rowIsZeroScale(array, 1);
-        });
-      }),
-    ).toBe(true);
-    expect(isolated).toBe(true);
-    meshes.forEach((mesh, index) => {
-      expect(mesh.instanceMatrix.array).toEqual(before[index]);
-    });
-
     const textures = new Set<THREE.Texture>();
     for (const mesh of meshes) {
       if (mesh.morphTexture !== null) textures.add(mesh.morphTexture);
@@ -253,87 +232,9 @@ describe("school instance lifecycle", () => {
   });
 });
 
-describe("school selection layers", () => {
-  test("selection moves the specimen layer between buckets and deselection clears it", () => {
-    const { school, scene } = schoolWith();
-    school.applyModel(projectFeed(feed([session("one"), session("two")])));
-    school.syncInstances();
-
-    const buckets = school.stats().buckets.flatMap((count, bucket) => (count > 0 ? [bucket] : []));
-    const [firstBucket, secondBucket] = buckets;
-    expect(firstBucket).toBeDefined();
-    expect(secondBucket).toBeDefined();
-    expect(secondBucket).not.toBe(firstBucket);
-    const firstKey = school.keyAt(firstBucket!, 0);
-    const secondKey = school.keyAt(secondBucket!, 0);
-    expect(firstKey).toBeDefined();
-    expect(secondKey).toBeDefined();
-
-    expect(specimenParts(scene)).toHaveLength(0);
-
-    school.setSelection(firstKey!);
-    school.syncInstances();
-    expect(bucketParts(scene, firstBucket!).every(isSpecimen)).toBe(true);
-    expect(specimenParts(scene)).toHaveLength(2);
-
-    school.setSelection(secondKey!);
-    school.syncInstances();
-    expect(bucketParts(scene, firstBucket!).some(isSpecimen)).toBe(false);
-    expect(bucketParts(scene, secondBucket!).every(isSpecimen)).toBe(true);
-    expect(specimenParts(scene)).toHaveLength(2);
-
-    school.setSelection(undefined);
-    school.syncInstances();
-    expect(specimenParts(scene)).toHaveLength(0);
-
-    school.dispose();
-  });
-});
-
-describe("school singleton isolate", () => {
-  test("isolating a lone body keeps slot zero and leaves the sentinel slot empty", () => {
-    const { school, scene } = schoolWith();
-    school.applyModel(projectFeed(feed([session("one")])));
-    school.syncInstances();
-
-    const bucket = school.stats().buckets.findIndex((count) => count === 1);
-    expect(bucket).toBeGreaterThanOrEqual(0);
-    expect(school.stats().renderCounts[bucket]).toBe(2);
-    const key = school.keyAt(bucket, 0);
-    expect(key).toBeDefined();
-
-    const meshes = bucketParts(scene, bucket);
-    const before = meshes.map((mesh) =>
-      Float32Array.from(mesh.instanceMatrix.array as Float32Array),
-    );
-    for (const array of before) expect(rowIsZeroScale(array, 1)).toBe(true);
-
-    let drawn = false;
-    expect(
-      school.isolate(key!, () => {
-        drawn = true;
-        meshes.forEach((mesh, index) => {
-          const array = mesh.instanceMatrix.array as Float32Array;
-          expect(rowOf(array, 0)).toEqual(rowOf(before[index]!, 0));
-          expect(rowIsZeroScale(array, 1)).toBe(true);
-        });
-      }),
-    ).toBe(true);
-    expect(drawn).toBe(true);
-
-    meshes.forEach((mesh, index) => {
-      const array = mesh.instanceMatrix.array as Float32Array;
-      expect(array).toEqual(before[index]);
-      expect(rowIsZeroScale(array, 1)).toBe(true);
-    });
-
-    school.dispose();
-  });
-});
-
 describe("school placement", () => {
   const populations = (counts: ReadonlyArray<number>): SessionFeed =>
-    ["local", "iu", "mj"].map((id, source) => ({
+    ["local", "east", "west"].map((id, source) => ({
       id,
       health: { kind: "connected" },
       sessions: Array.from({ length: counts[source] ?? 0 }, (_, index) =>
@@ -384,18 +285,34 @@ describe("school placement", () => {
     }
   });
 
-  test("source reorder keeps retained body positions", () => {
-    const { school } = schoolWith();
+  test("source reorder keeps body positions and publishes keys in their new species buckets", () => {
+    const { school, scene } = schoolWith();
     try {
       const sources = populations([48, 48, 48]);
       school.applyModel(projectFeed(sources));
       school.advance(0.4);
       const before = new Map(school.snapshotBodies().map((body) => [body.key, body.position]));
 
-      school.applyModel(projectFeed([...sources].reverse()));
+      const reordered = projectFeed([...sources].reverse());
+      school.applyModel(reordered);
+      school.syncInstances();
 
       const after = new Map(school.snapshotBodies().map((body) => [body.key, body.position]));
       expect(after).toEqual(before);
+      const keys = school.stats().buckets.flatMap((count, bucket) => {
+        for (const mesh of bucketParts(scene, bucket)) {
+          expect(mesh.count).toBe(bucket < 8 && count === 1 ? 2 : count);
+        }
+        expect(school.keyAt(bucket, count)).toBeUndefined();
+        return Array.from({ length: count }, (_, slot) => {
+          const key = school.keyAt(bucket, slot);
+          const source = bucket < 8 ? "west" : bucket === 8 ? "east" : "local";
+          expect(key?.split(":")[0]).toBe(source);
+          return key;
+        });
+      });
+      expect(keys).toHaveLength(reordered.creatures.length);
+      expect(new Set(keys)).toEqual(new Set(reordered.creatures.map(({ key }) => key)));
     } finally {
       school.dispose();
     }
@@ -435,7 +352,7 @@ describe("school placement", () => {
       const sourceByKey = new Map(
         model.creatures.map((creature) => [creature.key, creature.sourceID]),
       );
-      const arrivals = bodies.filter((body) => sourceByKey.get(body.key) === "mj");
+      const arrivals = bodies.filter((body) => sourceByKey.get(body.key) === "west");
       expect(arrivals).toHaveLength(48);
       const outerRadiusSquared = Math.max(
         ...bodies.map(({ position }) => position.x ** 2 + position.y ** 2),
@@ -460,37 +377,36 @@ describe("school species buckets", () => {
   const speciesFeed = (): SessionFeed => [
     { id: "local", health: { kind: "connected" }, sessions: [session("a"), session("b")] },
     {
-      id: "iu",
+      id: "east",
       health: { kind: "connected" },
       sessions: [
         session("a", { status: "running", attention: { permissions: 1, questions: 0 } }),
         session("b"),
       ],
     },
-    { id: "mj", health: { kind: "connected" }, sessions: [session("a"), session("b")] },
+    { id: "west", health: { kind: "connected" }, sessions: [session("a"), session("b")] },
   ];
 
-  test("sources land in their species bucket with state and isolation", () => {
+  test("sources land in their species bucket with state", () => {
     const { school, scene } = schoolWith();
     school.applyModel(projectFeed(speciesFeed()));
     school.advance(0.4);
     school.syncInstances();
 
     const stats = school.stats();
-    expect(stats.meshes).toBe(29);
+    expect(stats.meshes).toBe(21);
     expect(stats.buckets.reduce((total, count) => total + count, 0)).toBe(6);
     expect(stats.buckets[8]).toBe(2);
     expect(stats.buckets[9]).toBe(2);
-    expect(parts(scene)).toHaveLength(29);
+    expect(parts(scene)).toHaveLength(21);
 
     const friedKeys = Array.from({ length: 2 }, (_, slot) => school.keyAt(8, slot));
     const whiteKeys = Array.from({ length: 2 }, (_, slot) => school.keyAt(9, slot));
-    expect(new Set(friedKeys)).toEqual(new Set(["iu:a", "iu:b"]));
-    expect(new Set(whiteKeys)).toEqual(new Set(["mj:a", "mj:b"]));
-    const fried = "iu:a";
-    const white = "mj:a";
+    expect(new Set(friedKeys)).toEqual(new Set(["east:a", "east:b"]));
+    expect(new Set(whiteKeys)).toEqual(new Set(["west:a", "west:b"]));
+    const fried = "east:a";
     const friedSlot = friedKeys.indexOf(fried);
-    const whiteSlot = whiteKeys.indexOf(white);
+    const whiteSlot = whiteKeys.indexOf("west:a");
 
     const friedMeshes = bucketParts(scene, 8);
     const friedState = attribute(friedMeshes[0]!, "fade");
@@ -500,34 +416,111 @@ describe("school species buckets", () => {
     expect(attribute(friedMeshes[0]!, "emphasis").array[friedSlot]).toBe(0);
     expect(attribute(bucketParts(scene, 9)[0]!, "fade").array[whiteSlot]).toBeGreaterThan(0);
 
-    const before = friedMeshes.map((mesh) =>
-      Float32Array.from(mesh.instanceMatrix.array as Float32Array),
-    );
-    expect(
-      school.isolate(fried, () => {
-        for (const mesh of friedMeshes) {
-          const array = mesh.instanceMatrix.array as Float32Array;
-          expect(rowIsZeroScale(array, friedSlot)).toBe(false);
-          expect(rowIsZeroScale(array, 1 - friedSlot)).toBe(true);
-        }
-      }),
-    ).toBe(true);
-    friedMeshes.forEach((mesh, index) => {
-      expect(mesh.instanceMatrix.array).toEqual(before[index]);
-    });
-
     school.setSelection(fried);
     school.syncInstances();
     expect(attribute(friedMeshes[0]!, "emphasis").array[friedSlot]).toBe(1);
-    expect(specimenParts(scene)).toHaveLength(3);
-    school.setSelection(white);
-    school.syncInstances();
-    expect(specimenParts(scene)).toHaveLength(10);
     school.setSelection(undefined);
     school.syncInstances();
-    expect(specimenParts(scene)).toHaveLength(0);
+    expect(attribute(friedMeshes[0]!, "emphasis").array[friedSlot]).toBe(0);
 
     school.dispose();
+  });
+
+  test("specimen submits only the selected rows for all three species", () => {
+    const { school, scene } = schoolWith();
+    const sources = speciesFeed().map((source) => ({
+      ...source,
+      sessions: [
+        ...source.sessions,
+        ...Array.from({ length: 20 }, (_, index) =>
+          session(`other-${index}`, {
+            status: "running",
+            attention: { permissions: 0, questions: 1 },
+          }),
+        ),
+      ],
+    }));
+    school.applyModel(projectFeed(sources));
+    school.advance(0.1);
+    school.syncInstances();
+
+    const moonBucket = school
+      .stats()
+      .buckets.findIndex((count, bucket) => bucket < 8 && count >= 3);
+    expect(moonBucket).toBeGreaterThanOrEqual(0);
+    for (const bucket of [moonBucket, 8, 9, moonBucket]) {
+      const slot = 1;
+      const key = school.keyAt(bucket, slot)!;
+      school.setSelection(key);
+      school.syncInstances();
+      const board = bucketParts(scene, bucket);
+      const before = board.map((mesh) => ({
+        count: mesh.count,
+        layers: mesh.layers.mask,
+        matrix: mesh.instanceMatrix.array.slice(),
+        version: mesh.instanceMatrix.version,
+      }));
+      const moon = bucket < 8;
+      const expectBoardUnchanged = () => {
+        for (const [part, mesh] of board.entries()) {
+          expect(mesh.count).toBe(before[part]!.count);
+          expect(mesh.layers.mask).toBe(before[part]!.layers);
+          expect(mesh.instanceMatrix.array).toEqual(before[part]!.matrix);
+          expect(mesh.instanceMatrix.version).toBe(before[part]!.version);
+        }
+      };
+      expect(specimenParts(scene)).toHaveLength(0);
+      const draw = () => {
+        const meshes = specimenParts(scene);
+        expect(meshes).toHaveLength(BUCKET_PARTS[bucket]!);
+        expectBoardUnchanged();
+        for (const [part, mesh] of meshes.entries()) {
+          const original = board[part]!;
+          expect(mesh.count).toBe(moon ? 2 : 1);
+          expect(mesh.layers.isEnabled(0)).toBe(false);
+          expect(mesh.material).toBe(original.material);
+          expect(mesh.geometry.getIndex()).toBe(original.geometry.getIndex());
+          expect(mesh.geometry.getAttribute("position")).toBe(
+            original.geometry.getAttribute("position"),
+          );
+          const matrix = mesh.instanceMatrix.array;
+          expect(rowOf(matrix, 0)).toEqual(rowOf(original.instanceMatrix.array, slot));
+          for (const name of ["fade", "energy", "warm", "emphasis"]) {
+            const copy = attribute(mesh, name);
+            const source = attribute(original, name);
+            expect(copy.array).not.toBe(source.array);
+            expect(copy.array[0]).toBe(source.array[slot]);
+            if (moon) expect(copy.array[1]).toBe(0);
+          }
+          if (moon) {
+            expect(rowIsZeroScale(matrix, 1)).toBe(true);
+            expect(mesh.geometry.morphAttributes.position).toBe(
+              original.geometry.morphAttributes.position,
+            );
+            expect(mesh.morphTexture).not.toBe(original.morphTexture);
+            const data = mesh.morphTexture?.source.data.data as Float32Array;
+            const originalData = original.morphTexture?.source.data.data as Float32Array;
+            expect(Array.from(data)).toEqual([1, originalData[slot * 2 + 1], 1, 0]);
+          } else {
+            expect(mesh.morphTexture).toBeNull();
+          }
+        }
+      };
+      expect(school.isolate(key, draw)).toBe(true);
+      expectBoardUnchanged();
+      expect(specimenParts(scene)).toHaveLength(0);
+      expect(() =>
+        school.isolate(key, () => {
+          throw new Error("draw failed");
+        }),
+      ).toThrow("draw failed");
+      expectBoardUnchanged();
+      expect(specimenParts(scene)).toHaveLength(0);
+    }
+    expect(school.isolate("missing", () => expect.unreachable())).toBe(false);
+
+    school.dispose();
+    expect(parts(scene)).toHaveLength(0);
   });
 
   test("a lone static body keeps one slot without a moon morph sentinel", () => {
@@ -536,7 +529,7 @@ describe("school species buckets", () => {
       projectFeed([
         { id: "empty", health: { kind: "connected" }, sessions: [] },
         { id: "empty-two", health: { kind: "connected" }, sessions: [] },
-        { id: "mj", health: { kind: "connected" }, sessions: [session("only")] },
+        { id: "west", health: { kind: "connected" }, sessions: [session("only")] },
       ]),
     );
     school.advance(0.4);
@@ -551,6 +544,67 @@ describe("school species buckets", () => {
     expect(attribute(bucketParts(scene, 9)[0]!, "fade").array[0]).toBeGreaterThan(0);
 
     school.dispose();
+  });
+
+  test("a settled body stays fully visible and can return mid-departure", () => {
+    const { school } = schoolWith();
+    const model = projectFeed(feed([session("returning")]));
+    const presence = () => school.snapshotBodies()[0]?.presence;
+    school.applyModel(model);
+    school.advance(1);
+    expect(presence()).toBe(1);
+    school.advance(1 / 60);
+    expect(presence()).toBe(1);
+
+    school.applyModel(projectFeed(feed([])));
+    school.advance(1 / 60);
+    const fading = presence();
+    expect(fading).toBeGreaterThan(0);
+    expect(fading).toBeLessThan(1);
+    school.applyModel(model);
+    expect(presence()).toBe(fading);
+    school.advance(1 / 60);
+    expect(presence()).toBe(1);
+    school.dispose();
+  });
+
+  test("replacement submits arrivals and fading departures in the same species bucket", () => {
+    const { school, scene } = schoolWith();
+    const cohort = (prefix: string): SessionFeed => [
+      { id: "local", health: { kind: "connected" }, sessions: [] },
+      {
+        id: "east",
+        health: { kind: "connected" },
+        sessions: Array.from({ length: 40 }, (_, index) => session(`${prefix}-${index}`)),
+      },
+    ];
+    const first = projectFeed(cohort("old"));
+    const next = projectFeed(cohort("new"));
+    const expectSubmitted = (keys: ReadonlyArray<string>) => {
+      for (const mesh of bucketParts(scene, 8)) expect(mesh.count).toBe(keys.length);
+      const submitted = Array.from({ length: keys.length }, (_, slot) => school.keyAt(8, slot));
+      expect(new Set(submitted)).toEqual(new Set(keys));
+      expect(school.keyAt(8, keys.length)).toBeUndefined();
+    };
+
+    try {
+      school.applyModel(first);
+      school.advance(0.3);
+      school.syncInstances();
+      expectSubmitted(first.creatures.map(({ key }) => key));
+
+      school.applyModel(next);
+      school.advance(0.1);
+      school.syncInstances();
+      expectSubmitted([...first.creatures, ...next.creatures].map(({ key }) => key));
+
+      school.advance(0.3);
+      school.advance(0);
+      school.syncInstances();
+      expectSubmitted(next.creatures.map(({ key }) => key));
+    } finally {
+      school.dispose();
+    }
   });
 
   test("species assets and attributes survive resize, retiring attributes once", () => {
@@ -578,15 +632,33 @@ describe("school species buckets", () => {
     track(material);
     track(firstAttribute);
     track(spotted);
+    const moonBucket = school.stats().buckets.findIndex((count) => count > 0);
+    const specimenResources = new Set<
+      THREE.BufferGeometry | THREE.Texture | THREE.BufferAttribute
+    >();
+    for (const key of [school.keyAt(moonBucket, 0)!, "east:a", "west:a"]) {
+      expect(
+        school.isolate(key, () => {
+          for (const mesh of specimenParts(scene)) {
+            specimenResources.add(mesh.geometry);
+            specimenResources.add(mesh.instanceMatrix);
+            if (mesh.morphTexture !== null) specimenResources.add(mesh.morphTexture);
+          }
+        }),
+      ).toBe(true);
+    }
+    for (const resource of specimenResources) track(resource);
 
     const many = Array.from({ length: 200 }, (_, index) => session(`many-${index}`));
     school.applyModel(projectFeed(feed(many)));
     school.syncInstances();
-    expect(school.stats().meshes).toBe(29);
+    expect(school.stats().meshes).toBe(21);
     expect(counts.get(firstAttribute)).toBe(1);
     expect(counts.get(geometry)).toBe(0);
     expect(counts.get(material)).toBe(0);
     expect(counts.get(spotted)).toBe(0);
+    expect(parts(scene).some(isSpecimen)).toBe(false);
+    for (const resource of specimenResources) expect(counts.get(resource)).toBe(1);
 
     const secondAttribute = attribute(bucketParts(scene, 8)[0]!, "fade");
     expect(secondAttribute).not.toBe(firstAttribute);

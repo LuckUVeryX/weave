@@ -2,6 +2,8 @@ import * as THREE from "three/webgpu";
 import { renderOutput, texture, uniform, uv, vec4 } from "three/tsl";
 
 import { SPECIMEN_LAYER } from "./constants.ts";
+import { attachInstances, createInstanceAttributes } from "./geometry.ts";
+import type { InstanceAttributes } from "./geometry.ts";
 import { HabitatRender } from "./render.ts";
 import type { School } from "./school.ts";
 
@@ -10,6 +12,108 @@ export interface SpecimenWindow {
   readonly aperture: HTMLDivElement;
   readonly tether: SVGPathElement;
   readonly marker: SVGCircleElement;
+}
+
+const STATE_ATTRIBUTES = ["fade", "energy", "warm", "emphasis"] as const;
+
+interface BoardBatch {
+  readonly meshes: ReadonlyArray<THREE.InstancedMesh>;
+  readonly instances: InstanceAttributes;
+  readonly morph: Float32Array | undefined;
+}
+
+export class SpecimenBatch {
+  private readonly board: BoardBatch;
+  private readonly geometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
+  private readonly instances: InstanceAttributes;
+  private readonly meshes: Array<THREE.InstancedMesh>;
+  private readonly matrix = new THREE.Matrix4();
+  private readonly morph:
+    | { board: Float32Array; data: Float32Array; texture: THREE.DataTexture }
+    | undefined;
+
+  constructor(scene: THREE.Scene, board: BoardBatch) {
+    this.board = board;
+    // Three's morph node reads the instance texture only when mesh.count > 1.
+    const count = board.morph === undefined ? 1 : 2;
+    this.instances = createInstanceAttributes(count);
+    if (board.morph !== undefined) {
+      const data = new Float32Array([1, 0, 1, 0]);
+      const texture = new THREE.DataTexture(data, 2, count, THREE.RedFormat, THREE.FloatType);
+      this.morph = { board: board.morph, data, texture };
+    }
+    const sentinel = this.matrix.makeScale(0, 0, 0);
+    this.meshes = board.meshes.map((part) => {
+      const source = part.geometry;
+      let geometry = this.geometries.get(source);
+      if (geometry === undefined) {
+        geometry = attachInstances(new THREE.BufferGeometry(), this.instances);
+        geometry.setIndex(source.getIndex());
+        for (const [name, attribute] of Object.entries(source.attributes)) {
+          if (!(attribute instanceof THREE.InstancedBufferAttribute)) {
+            geometry.setAttribute(name, attribute);
+          }
+        }
+        geometry.groups = source.groups;
+        geometry.setDrawRange(source.drawRange.start, source.drawRange.count);
+        geometry.morphAttributes = source.morphAttributes;
+        geometry.morphTargetsRelative = source.morphTargetsRelative;
+        this.geometries.set(source, geometry);
+      }
+      const mesh = new THREE.InstancedMesh(geometry, part.material, count);
+      mesh.layers.set(SPECIMEN_LAYER);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = part.renderOrder;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.morphTexture = this.morph?.texture ?? null;
+      if (count === 2) mesh.setMatrixAt(1, sentinel);
+      scene.add(mesh);
+      return mesh;
+    });
+  }
+
+  render(slot: number, draw: () => void): void {
+    for (const name of STATE_ATTRIBUTES) {
+      this.instances[name][0] = this.board.instances[name][slot]!;
+      for (const geometry of this.geometries.values()) {
+        geometry.getAttribute(name).needsUpdate = true;
+      }
+    }
+    const morph = this.morph;
+    if (morph !== undefined) {
+      morph.data[1] = morph.board[slot * 2 + 1]!;
+      morph.texture.needsUpdate = true;
+    }
+    for (const [part, mesh] of this.meshes.entries()) {
+      this.board.meshes[part]!.getMatrixAt(slot, this.matrix);
+      mesh.setMatrixAt(0, this.matrix);
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.visible = true;
+    }
+    try {
+      draw();
+    } finally {
+      for (const mesh of this.meshes) mesh.visible = false;
+    }
+  }
+
+  dispose(): void {
+    for (const mesh of this.meshes) {
+      mesh.removeFromParent();
+      mesh.morphTexture = null;
+      mesh.dispose();
+    }
+    this.morph?.texture.dispose();
+    for (const geometry of this.geometries.values()) {
+      // Three frees attached vertex buffers on dispose. The board owns these.
+      geometry.setIndex(null);
+      for (const [name, attribute] of Object.entries(geometry.attributes)) {
+        if (!(attribute instanceof THREE.InstancedBufferAttribute)) geometry.deleteAttribute(name);
+      }
+      geometry.dispose();
+    }
+  }
 }
 
 const placeholder = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
@@ -119,8 +223,7 @@ export class SpecimenView {
     const outputColorSpace = renderer.outputColorSpace;
     renderer.getViewport(this.previousViewport);
     try {
-      const isolated = school.isolate(key, () => this.view.render(target));
-      if (!isolated) return;
+      if (!school.isolate(key, () => this.view.render(target))) return;
       renderer.autoClear = false;
       renderer.toneMapping = THREE.NoToneMapping;
       renderer.outputColorSpace = THREE.LinearSRGBColorSpace;

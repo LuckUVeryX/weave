@@ -5,7 +5,6 @@
     "module": "Preserve",
     "moduleResolution": "Bundler",
     "moduleDetection": "force",
-    "jsx": "react-jsx",
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
@@ -26,21 +25,19 @@
         "name": "@effect/language-service",
         "diagnostics": false,
         "allowedUnstableApis": [
-          "@effect/atom-react",
           "@effect/platform-bun",
           "@effect/vitest",
           "effect/http",
           "effect/reactivity",
           "effect/rpc"
-        ]
+        ],
+        "allowedExperimentalApis": ["effect/ui"]
       }
     ]
   },
   "include": [
     "src/**/*.ts",
-    "src/**/*.tsx",
     "test/**/*.ts",
-    "test/**/*.tsx",
     "scripts/**/*.ts",
     ".agents/skills/verify-weave/harness/**/*.ts",
     "vite.config.ts"

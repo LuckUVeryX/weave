@@ -23,20 +23,22 @@ and upstream recovery keeps the last school without a transport notice.
 
 - `live` opens the development page, proves the empty tank is quiet, and
   renders the real fixture as seven animals with seven hidden session controls.
-- `jelly-variants` starts the `--variant-sources` fake, which serves local, iu,
-  and mj from one root and one child each. It checks six animals, 29 meshes, the
-  iu bodies in the fried-egg bucket and the mj bodies in the white-spotted
+- `jelly-variants` starts the `--variant-sources` fake, which serves local, east,
+  and west from one root and one child each. It checks six animals, 21 school meshes, the
+  east bodies in the fried-egg bucket and the west bodies in the white-spotted
   bucket, that the board capture has lit pixels rather than a black frame, and
   the renderer backend on WebGPU. It captures the board and one specimen per
   species.
 - `drawer` selects a real child, checks its source, basename, status, and
   focus-only path tooltip, and copies its exact context through the native title
   button. The fixed mobile sheet preserves the canvas and camera, and closes
-  with Escape or an outside tap. Shared near-black and stone theme tokens
+  with Escape or an outside tap. The shared ocean colors
   provide at least 4.5:1 text contrast.
 - `specimen` checks one nonmodal 340px placard at 1280, 1440, and 1920 desktop
   widths and a DPR change. The isolated close-up is compared with the board using
-  downsampled appearance and pose, not identical pixels. It checks motion,
+  downsampled appearance and pose, not identical pixels. During the specimen
+  pass, the double-sided moon bell and front-sided arms each draw once. The
+  batch hides after the pass. The scenario checks motion,
   another real ray-hit selection, offscreen and behind-camera hiding, removed
   selection, empty and long titles, and target release on close.
 - `debug` proves sampled FPS is visible by default. `?debug=1` adds SPS
@@ -46,13 +48,15 @@ and upstream recovery keeps the last school without a transport notice.
 - `interaction` uses real ray hits to check keyboard preview priority,
   pointer fallback after blur, immediate leave dismissal, throttled pointer moves,
   immediate click picking, and retained preview after drawer close.
-- `palette-family-selection` captures cyan, blue, violet, and mint at identical
+- `palette-family-selection` captures cyan, blue, periwinkle, and teal at identical
   animal poses. It retains typed question and permission controls, selected and
   immediate-parent instance emphasis, session selection, and clearing both marks
   on close. The approved UI has no family tree or disclosure controls.
 - `crowded-family` keeps all 700 fixture animals and one fixed-width
   placard without family rows. Mobile selection does not move the canvas or
-  camera. Selected and closed 240-frame WebGPU samples check board and specimen
+  camera. The test checks 11 by 32 bells and 6 by 7 arms. It waits for all eight
+  moon phase batches to render before sampling selected memory use.
+  Selected and closed 240-frame WebGPU samples check board and specimen
   OIT passes, resolves, the selected overlay, and one instance sync per frame,
   with flat selected engine resource counters.
 - `reduced-palette` proves reduced motion keeps the palette stationary.
@@ -99,7 +103,7 @@ and upstream recovery keeps the last school without a transport notice.
   the fixed crop to the selected animal. Mobile retains the fixed bottom sheet
   without introducing a magnifier layout.
   Click the underlined parent title to select the immediate parent.
-- Water cycles through cyan, royal blue, violet, and pale mint over 160 seconds.
+- Water cycles through cyan, blue, periwinkle, and teal over 160 seconds.
   Reduced motion freezes its palette. Running sessions have a cool internal glow.
   Questions glow amber and permissions glow coral. Selection adds an edge glow
   independently, with a quieter mark on the immediate known parent.
@@ -180,7 +184,8 @@ readable.
   request and a valid question form through the upstream boundary. The helper
   selects the grandchild and checks the two emphasized instances and distinct
   typed state controls. It freezes the development
-  scene, advances only its existing light clock, and captures four palettes
+  scene, advances only its light clock, and checks four distinct water, rim
+  and fog colors
   without changing any animal pose or renderer resource count. Selecting the
   root through its session control clears the old marks and emphasizes
   only that root. Closing clears every emphasis value.
@@ -192,8 +197,8 @@ readable.
 - **Scene.** The helper opens `/test/harness/scene.html` and checks actual App
   WebGPU rendering, a CSS resize to 448 pixels, and a feed update that retains
   the scene and device. Three unmounts remove the canvases, stop rendering, dispose
-  geometry and materials, reset engine resources, and destroy every owned StrictMode GPU device. One RPC POST
-  stays alive through the persistent feed consumer.
+  geometry and materials, reset engine resources, and destroy every owned GPU
+  device. The persistent feed readout stays live on one RPC POST.
 - **Disconnect.** The `disconnect` case ends the current upstream event stream.
   A typed watcher observes reconnecting and connected health. The browser keeps
   seven animals with no transport notice after recovery.
@@ -208,6 +213,8 @@ readable.
   Releasing the seeds updates pinned glyphs without adding status text. Aborting
   the browser's live RPC request removes the stale source trigger and rows and
   leaves only "Disconnected. Refresh the page." in `role="status"`.
+  An Effect UI mount checks the aggregate glyphs for uniformly connected,
+  connecting, and unavailable sources. An empty feed renders no disclosure.
   Evidence is in `source-controls.json` and `source-*.png` screenshots.
 - **Proof.** Use `manifest.json`, `checks.json`, `dev-mock-*.log`,
   `dev-mock.json`, `cleanup.json`, and `post-cleanup.json`, plus the
@@ -220,7 +227,7 @@ readable.
   has uncommitted changes, so an interim run does not read as a committed-SHA
   proof.
   The palette scenario adds `palette-cyan.png`, `palette-blue.png`,
-  `palette-violet.png`, `palette-mint.png`, and `palette-samples.json`.
+  `palette-periwinkle.png`, `palette-teal.png`, and `palette-samples.json`.
   The specimen scenario adds `specimen-desktop-<width>-<dpr>.png`,
   `specimen-closeup.png`, `specimen-long-context.png`, `specimen-appearance.json`,
   `specimen-desktops.json`, `specimen-work.json`, and `specimen-reopens.json`. The
@@ -232,14 +239,12 @@ readable.
 ## Gotchas
 
 - The owned Chrome profile treats only its fixture UI origin as secure so the
-  clipboard API works on the runner's HTTP Tailscale address. Focus emulation
+  clipboard API works over HTTP. Focus emulation
   makes headless `:focus` match a focused browser window. Native Enter dispatch
   includes the carriage-return text, and Escape includes its virtual key code.
 
-- `dev:mock` binds Vite to `WEAVE_DEV_HOST` when set, otherwise to the Tailscale
-  IPv4 address when `tailscale ip -4` returns one, and to `127.0.0.1` otherwise.
-  The client helper sets `WEAVE_DEV_HOST=127.0.0.1` so its temporary runner never
-  listens on the tailnet. Read the URL from `DEV_READY`; do not assume port 5173.
+- `dev:mock` binds Vite to `WEAVE_DEV_HOST` or `127.0.0.1` by default.
+  Read the URL from `DEV_READY`; do not assume port 5173.
 - The runner uses ephemeral ports for Vite, control, server, and fake. Never
   point it at a user preview, OpenCode, or Tailscale listener.
 - Case changes are serial. Each session-changing case resets the fixture with

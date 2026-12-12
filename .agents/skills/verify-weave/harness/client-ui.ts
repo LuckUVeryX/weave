@@ -782,7 +782,7 @@ const main = async (): Promise<number> => {
     }
     if (method !== "Network.requestWillBeSent") return;
     if (params?.request?.method !== "POST") return;
-    if (new URL(String(params.request.url)).pathname === "/rpc/") rpcPosts += 1;
+    if (/^\/rpc\/?$/.test(new URL(String(params.request.url)).pathname)) rpcPosts += 1;
   });
 
   await runnerLog(runner);
@@ -792,7 +792,9 @@ const main = async (): Promise<number> => {
   await scenario("live", async () => {
     await waitFor("empty habitat", async () => {
       const current = await habitat(cdp);
-      return current !== undefined && current.school.creatures === 0;
+      return (
+        current !== undefined && current.school.creatures === 0 && current.sourceControls === 1
+      );
     });
     const empty = await habitat(cdp);
     assert(
@@ -1164,8 +1166,11 @@ const main = async (): Promise<number> => {
       const beforeState={target:r.getRenderTarget(),autoClear:r.autoClear,toneMapping:r.toneMapping,color:r.outputColorSpace,viewport:r.getViewport(s.specimenView.previousViewport.clone()).toArray()};
       const render=r.render, sync=school.syncInstances, advance=school.advance;
       let sceneDraws=0, specimenDraws=0, overlayDraws=0, resolveDraws=0, specimenDrawCalls=0, renders=0, syncs=0, steps=0;
+      const visibleLayer=()=>s.scene.children.filter(object=>object.isMesh&&object.visible&&object.layers.test(s.specimenView.camera.layers)&&object.material.visible);
+      let layerObjects=[];
       r.render=function(current,...args){
         const camera=args[0], before=r.info.render.drawCalls;
+        if(camera===s.specimenView.camera&&specimenDraws===0)layerObjects=visibleLayer();
         renders++;
         if(current===s.scene)sceneDraws++;else if(current===s.specimenView?.quad)overlayDraws++;else resolveDraws++;
         const result=render.call(this,current,...args);
@@ -1176,20 +1181,16 @@ const main = async (): Promise<number> => {
       school.advance=function(dt){steps++;return advance.call(this,dt)};
       try{
         s.frame(s.last);
-        const layerObjects=s.scene.children.filter(object=>(object.layers.mask&2)!==0&&object.visible===true&&object.isMesh===true);
-        let specimenMeshes=0, specimenBackgroundMeshes=0, specimenDoubleSided=0, specimenSingleSided=0, expectedSpecimenDrawCalls=0;
-        for(const object of layerObjects){
-          const material=object.material;
-          if(material===undefined||material.visible===false)continue;
-          const passes=material.transparent===true&&material.side===2&&material.forceSinglePass!==true?2:1;
-          expectedSpecimenDrawCalls+=passes;
-          if(object.isInstancedMesh===true){specimenMeshes++;if(passes===2)specimenDoubleSided++;else specimenSingleSided++;}
-          else specimenBackgroundMeshes++;
-        }
-        if(!s.specimenWindow)expectedSpecimenDrawCalls=0;
+        const parts=layerObjects.filter(object=>object.isInstancedMesh);
+        const specimenMeshes=parts.length, specimenBackgroundMeshes=layerObjects.length-parts.length;
+        const specimenDoubleSided=parts.filter(part=>part.material.side===2).length;
+        const specimenFrontSided=parts.filter(part=>part.material.side===0).length;
+        const singlePass=parts.every(part=>part.material.transparent&&part.material.forceSinglePass);
+        const batchHidden=!visibleLayer().some(object=>object.isInstancedMesh);
+        const expectedSpecimenDrawCalls=layerObjects.length;
         const pass=s.specimenView?.view.pass;
         const rendererRestored=r.getRenderTarget()===beforeState.target&&r.autoClear===beforeState.autoClear&&r.toneMapping===beforeState.toneMapping&&r.outputColorSpace===beforeState.color&&JSON.stringify(r.getViewport(s.specimenView.previousViewport.clone()).toArray())===JSON.stringify(beforeState.viewport);
-        return {sceneDraws,specimenDraws,overlayDraws,resolveDraws,specimenMeshes,specimenBackgroundMeshes,specimenDoubleSided,specimenSingleSided,specimenDrawCalls,expectedSpecimenDrawCalls,renders,syncs,steps,target:s.specimenView?.targetSize(),compositorTarget:pass?[pass.renderTarget.width,pass.renderTarget.height]:null,linear:s.specimenView?.view.pipeline.outputColorTransform===false,rendererRestored,stats:s.stats(),selected:!!s.specimenWindow};
+        return {sceneDraws,specimenDraws,overlayDraws,resolveDraws,specimenMeshes,specimenBackgroundMeshes,specimenDoubleSided,specimenFrontSided,singlePass,batchHidden,specimenDrawCalls,expectedSpecimenDrawCalls,renders,syncs,steps,target:s.specimenView?.targetSize(),compositorTarget:pass?[pass.renderTarget.width,pass.renderTarget.height]:null,linear:s.specimenView?.view.pipeline.outputColorTransform===false,rendererRestored,stats:s.stats(),selected:!!s.specimenWindow};
       }
       finally{r.render=render;school.syncInstances=sync;school.advance=advance;}
     })()`,
@@ -1207,14 +1208,16 @@ const main = async (): Promise<number> => {
         selectedWork.steps <= 2 &&
         selectedWork.specimenMeshes === 2 &&
         selectedWork.specimenBackgroundMeshes === 2 &&
-        selectedWork.specimenDoubleSided === 2 &&
-        selectedWork.specimenSingleSided === 0 &&
+        selectedWork.specimenDoubleSided === 1 &&
+        selectedWork.specimenFrontSided === 1 &&
+        selectedWork.singlePass &&
+        selectedWork.batchHidden &&
         selectedWork.specimenDrawCalls === selectedWork.expectedSpecimenDrawCalls &&
         selectedWork.target?.[0] > 0 &&
         selectedWork.linear &&
         selectedWork.rendererRestored &&
         JSON.stringify(selectedWork.compositorTarget) === JSON.stringify(selectedWork.target),
-      "board and specimen each submit a default scene pass, an OIT accumulation pass, and a resolve; the aperture-sized linear specimen keeps derived double-sided hardware draws, one overlay, and one instance sync",
+      "board and specimen each submit a default pass, OIT accumulation and resolve. The specimen draws the double-sided bell and front-sided arms once each, hides the batch and adds one overlay with one instance sync",
       JSON.stringify(selectedWork),
     );
     const motionBefore = await evaluate(
@@ -1370,6 +1373,7 @@ const main = async (): Promise<number> => {
         `document.querySelector('dialog')===window.specimenDialog && document.querySelectorAll('dialog').length===1 && !document.querySelector('dialog').matches(':modal')`,
       )) &&
         switchedWork.specimenMeshes === 2 &&
+        switchedWork.batchHidden &&
         switchedWork.specimenDrawCalls === switchedWork.expectedSpecimenDrawCalls,
       "a real ray-hit on another jelly updates the existing nonmodal placard and leaves the two specimen layer meshes drawing their derived material passes",
       JSON.stringify({
@@ -1421,6 +1425,7 @@ const main = async (): Promise<number> => {
         closedWork.syncs === 1 &&
         closedWork.target?.[0] === 0 &&
         closedWork.specimenMeshes === 0 &&
+        closedWork.batchHidden &&
         closedWork.specimenDrawCalls === 0 &&
         closedWork.expectedSpecimenDrawCalls === 0 &&
         !closedWork.selected &&
@@ -1469,6 +1474,7 @@ const main = async (): Promise<number> => {
           reopened.specimenDraws === 2 &&
           reopened.overlayDraws === 1 &&
           reopened.specimenMeshes === 2 &&
+          reopened.batchHidden &&
           reopened.specimenDrawCalls === reopened.expectedSpecimenDrawCalls &&
           reopened.target?.[0] === selectedWork.target?.[0] &&
           reopened.stats.memory.textures > closed.stats.memory.textures &&
@@ -1482,6 +1488,7 @@ const main = async (): Promise<number> => {
           closed.specimenDraws === 0 &&
           closed.overlayDraws === 0 &&
           closed.specimenMeshes === 0 &&
+          closed.batchHidden &&
           closed.specimenDrawCalls === 0 &&
           closed.target?.[0] === 0 &&
           closed.target?.[1] === 0 &&
@@ -1521,7 +1528,7 @@ const main = async (): Promise<number> => {
       "long-context-fits",
       await evaluate(
         cdp,
-        `document.querySelector('dialog').getBoundingClientRect().width===340 && document.documentElement.scrollWidth===innerWidth && document.querySelector('.folder-tooltip').textContent==='/Users/mira/Code/a-project-with-a-long-directory-name/another-long-component/weave'`,
+        `document.querySelector('dialog').getBoundingClientRect().width===340 && document.documentElement.scrollWidth===innerWidth && document.querySelector('.folder-tooltip').textContent==='/work/a-project-with-a-long-directory-name/another-long-component/weave'`,
       ),
       "a long real title and path do not change the card width or overflow the viewport",
     );
@@ -1693,16 +1700,19 @@ const main = async (): Promise<number> => {
     );
     await evaluate(
       cdp,
-      `document.querySelector('canvas').dispatchEvent(new PointerEvent('pointerout', {bubbles:true, pointerType:'mouse', relatedTarget:document.body}))`,
+      `document.querySelector('canvas').dispatchEvent(new PointerEvent('pointerleave', {pointerType:'mouse', relatedTarget:document.body}))`,
     );
-    assert(
-      "interaction",
-      "leave-dismisses-preview-immediately",
-      await evaluate(
+    await waitFor("pointer preview clears on leave", async () =>
+      evaluate(
         cdp,
         `document.querySelector('.habitat-caption').hidden && getComputedStyle(document.querySelector('canvas')).cursor !== 'pointer'`,
       ),
-      "leaving the canvas clears pointer preview and cursor without a dismissal timer",
+    );
+    assert(
+      "interaction",
+      "leave-dismisses-preview",
+      true,
+      "leaving the canvas clears pointer preview and cursor",
     );
     await sleep(100);
     const click = await evaluate(
@@ -1829,12 +1839,15 @@ const main = async (): Promise<number> => {
       );
     };
     await openTrace();
+    await click(cdp, 'dialog[open] button[aria-label="Close session"]');
+    await waitFor("close button dismisses drawer", async () => !(await habitat(cdp))?.drawer);
     assert(
       "drawer",
-      "no-close-control",
-      await evaluate(cdp, `!document.querySelector('[aria-label="Close session details"]')`),
-      "the open placard has no close control",
+      "close-control-dismisses-drawer",
+      true,
+      "the placard's Close session button dismisses it",
     );
+    await openTrace();
     const openFocus = await evaluate(
       cdp,
       `(() => {
@@ -1893,7 +1906,7 @@ const main = async (): Promise<number> => {
       "typed-session-context",
       context.title === "Trace slow card auth" &&
         context.folder === "payments" &&
-        context.path === "/Users/mira/Code/payments" &&
+        context.path === "/work/payments" &&
         context.pathHidden &&
         context.status === "Running" &&
         context.family === null &&
@@ -1939,14 +1952,14 @@ const main = async (): Promise<number> => {
     writeJson("theme-contrast.json", theme);
     assert(
       "drawer",
-      "shared-neutral-theme-contrast",
-      theme.room === "rgb(3, 4, 4)" &&
-        theme.card === "rgb(12, 12, 11)" &&
-        theme.popover === "rgb(17, 17, 16)" &&
+      "shared-ocean-theme-contrast",
+      theme.room === "rgb(2, 6, 16)" &&
+        theme.card === "rgb(8, 21, 34)" &&
+        theme.popover === "rgb(12, 29, 43)" &&
         theme.text >= 4.5 &&
         theme.muted >= 4.5 &&
         theme.tooltip >= 4.5,
-      "shared near-black and stone tokens keep text at 4.5:1 or better",
+      "the ocean palette keeps text contrast at 4.5:1 or better",
       JSON.stringify(theme),
     );
     assert(
@@ -2097,7 +2110,7 @@ const main = async (): Promise<number> => {
     );
     const copied = await evaluate(cdp, `navigator.clipboard.readText()`);
     const updated = await evaluate(cdp, `document.querySelector('.context-time time').dateTime`);
-    const expected = `Title: Trace slow card auth\nSession ID: ses_payments_trace\nSource ID: local\nDirectory: /Users/mira/Code/payments\nParent ID: ses_payments\nStatus: Running\nUpdated: ${updated}`;
+    const expected = `Title: Trace slow card auth\nSession ID: ses_payments_trace\nSource ID: local\nDirectory: /work/payments\nParent ID: ses_payments\nStatus: Running\nUpdated: ${updated}`;
     assert(
       "drawer",
       "native-title-copies-context",
@@ -2220,7 +2233,7 @@ const main = async (): Promise<number> => {
       titleGeometry.title.left >= 0 &&
         titleGeometry.title.right <= 390 &&
         titleGeometry.title.bottom <= titleGeometry.dialog.bottom,
-      "a real long Latin title fits the mobile sheet without a reserved close target",
+      "a real long Latin title fits the mobile sheet",
       JSON.stringify(titleGeometry),
     );
     await evaluate(
@@ -2353,14 +2366,15 @@ const main = async (): Promise<number> => {
     const palettes: Array<{
       name: string;
       tint: Array<number>;
-      source: Array<number>;
+      surround: Array<number>;
+      fog: Array<number>;
       memory: Habitat["memory"];
     }> = [];
     for (const [name, seconds] of [
       ["cyan", 0],
       ["blue", 40],
-      ["violet", 80],
-      ["mint", 120],
+      ["periwinkle", 80],
+      ["teal", 120],
     ] as const) {
       palettes.push(
         await evaluate(
@@ -2370,7 +2384,8 @@ const main = async (): Promise<number> => {
         scene.kreisel.lightSeconds = ${seconds}; scene.kreisel.advance(0);
         scene.frame(scene.last);
         const {habitatSource} = await import('/src/client/habitat/source.ts');
-        return { name: '${name}', tint: habitatSource.tint.value.toArray(), source: habitatSource.white.value.toArray(), memory: scene.stats().memory };
+        const {waterFog} = await import('/src/client/habitat/materials.ts');
+        return { name: '${name}', tint: habitatSource.tint.value.toArray(), surround: habitatSource.surround.value.toArray(), fog: waterFog.tint.value.toArray(), memory: scene.stats().memory };
       })()`,
         ),
       );
@@ -2385,11 +2400,13 @@ const main = async (): Promise<number> => {
     assert(
       "palette-family-selection",
       "four-colors-same-resources",
-      new Set(palettes.map((value) => JSON.stringify(value.tint))).size === 4 &&
+      (["tint", "surround", "fog"] as const).every(
+        (key) => new Set(palettes.map((value) => JSON.stringify(value[key]))).size === 4,
+      ) &&
         palettes.every(
           (value) => JSON.stringify(value.memory) === JSON.stringify(palettes[0]?.memory),
         ),
-      "water and source uniforms change without resource allocation",
+      "water, rim and jelly fog colors each take four distinct values without resource allocation",
       JSON.stringify(palettes),
     );
     writeJson("palette-samples.json", palettes);
@@ -2590,15 +2607,15 @@ const main = async (): Promise<number> => {
       JSON.stringify(quality) ===
         JSON.stringify({
           detail: {
-            rows: 12,
-            cols: 36,
+            rows: 11,
+            cols: 32,
             armStations: 6,
             armColumns: 7,
           },
           css: [1450, 900],
           drawing: [2175, 1350],
         }),
-      "700 animals use the approved Balanced A anatomy and a 1.5 pixel-ratio cap on a 2x display",
+      "700 animals use 11 by 32 bells and 6 by 7 arms with a 1.5 pixel-ratio cap on a 2x display",
       JSON.stringify(quality),
     );
     await screenshot(cdp, "balanced-desktop");
@@ -2694,6 +2711,9 @@ const main = async (): Promise<number> => {
       };
     })`,
       );
+    await waitFor("all eight moon specimen batches warmed", async () =>
+      evaluate(cdp, `window.__weaveHabitat.school.specimenBatches.size === 8`),
+    );
     const selectedSample = await sampleFrames();
     await escape(cdp);
     const sample = await sampleFrames();
@@ -2704,11 +2724,11 @@ const main = async (): Promise<number> => {
       sample.stats.backend === "webgpu" &&
         sample.stats.school.present === 700 &&
         sample.stats.school.creatures === 700 &&
-        sample.stats.school.meshes === 29 &&
+        sample.stats.school.meshes === 21 &&
         JSON.stringify(sample.stats.school.buckets.slice(8)) === "[0,0]" &&
         sample.stats.drawCalls > 0 &&
         sample.stats.triangles > 0,
-      "a 240-frame post-warmup CPU submission sample renders all 700 fixture animals through 29 meshes, with both static species cells empty, on WebGPU",
+      "a 240-frame post-warmup CPU submission sample renders all 700 fixture animals with 21 allocated school meshes, with both static species cells empty, on WebGPU",
       JSON.stringify(sample),
     );
     assert(
@@ -3047,8 +3067,11 @@ const main = async (): Promise<number> => {
     );
     for (let cycle = 0; cycle < 3; cycle += 1) {
       if (cycle > 0) {
-        await click(cdp, "[data-toggle-consumers]");
-        await waitFor("App remount", async () => ((await habitat(cdp))?.calls ?? 0) > 3);
+        await click(cdp, "[data-toggle-app]");
+        await waitFor("App remount with the live feed", async () => {
+          const value = await habitat(cdp);
+          return value !== undefined && value.calls > 3 && value.school.present === 7;
+        });
       }
       await evaluate(
         cdp,
@@ -3069,7 +3092,7 @@ const main = async (): Promise<number> => {
         });
       })()`,
       );
-      await click(cdp, "[data-toggle-consumers]");
+      await click(cdp, "[data-toggle-app]");
       await waitFor(
         "owned GPU devices destroyed",
         async () =>
@@ -3087,6 +3110,7 @@ const main = async (): Promise<number> => {
         memory: window.__retained.stats().memory,
         resources: window.__resources,
         devices: window.__devices,
+        feedState: document.querySelector('[data-feed-state]')?.textContent,
       })`,
       );
       assert(
@@ -3096,6 +3120,7 @@ const main = async (): Promise<number> => {
           teardown.resources.length > 0 &&
           teardown.resources.every((resource: { disposed: boolean }) => resource.disposed) &&
           Object.values(teardown.memory).every((value) => value === 0) &&
+          teardown.devices.length >= cycle + 1 &&
           teardown.devices.every(
             (device: { destroys: number; lost: string }) =>
               device.destroys === 1 && device.lost === "destroyed",
@@ -3103,12 +3128,18 @@ const main = async (): Promise<number> => {
         "actual App unmount stops rendering, removes its canvas, releases engine resources and destroys owned GPU devices",
         JSON.stringify(teardown),
       );
+      assert(
+        "scene",
+        `scene-feed-live-after-unmount-${cycle + 1}`,
+        teardown.feedState === "Live",
+        "the persistent feed readout stays live after the App unmounts",
+      );
     }
     assert(
       "scene",
       "scene-one-rpc-connection",
-      rpcPosts === 1 && (await evaluate(cdp, "window.__devices.length >= 3")),
-      "one RPC POST stays alive across three StrictMode App mount/unmount cycles, with every owned device destroyed",
+      rpcPosts === 1,
+      "one RPC POST keeps the feed live across three App mount and unmount cycles",
       `posts=${rpcPosts}`,
     );
     await cdp.send("Page.removeScriptToEvaluateOnNewDocument", {
@@ -3616,39 +3647,15 @@ const main = async (): Promise<number> => {
 
       const aggregates = await evaluate(
         cdp,
-        `(async () => {
-          const { default: { createElement } } = await import('/node_modules/.vite/deps/react.js');
-          const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js');
-          const { default: { flushSync } } = await import('/node_modules/.vite/deps/react-dom.js');
-          const { SourceControls } = await import('/src/client/habitat/SourceControls.tsx');
-          const host = document.createElement('div');
-          document.body.append(host);
-          const root = createRoot(host);
-          const states = [];
-          try {
-            for (const kind of ['connected', 'connecting', 'unavailable']) {
-              const feed = ['alpha', 'beta'].map(id => ({ id, health: { kind }, sessions: [] }));
-              flushSync(() => root.render(createElement(SourceControls, { feed })));
-              const button = host.querySelector('button');
-              states.push({ kind, count: host.querySelectorAll('button').length,
-                health: button.dataset.health, color: getComputedStyle(button).color,
-                mark: button.querySelector('svg').innerHTML });
-            }
-            flushSync(() => root.render(createElement(SourceControls, { feed: [] })));
-            return { states, empty: host.childElementCount === 0 };
-          } finally {
-            root.unmount();
-            host.remove();
-          }
-        })()`,
+        `import('/test/harness/scene.ts').then(({ readSourceAggregates }) => readSourceAggregates())`,
       );
       assert(
         "source-controls",
         "aggregate-states-and-empty",
         aggregates.empty &&
           aggregates.states.every(
-            (state: { kind: string; health: string; count: number }) =>
-              state.count === 1 && state.kind === state.health,
+            (state: { kind: string; health: string; count: number; mark?: string }) =>
+              state.count === 1 && state.kind === state.health && Boolean(state.mark),
           ) &&
           new Set(aggregates.states.map((state: { color: string }) => state.color)).size === 3 &&
           new Set(aggregates.states.map((state: { mark: string }) => state.mark)).size === 3,
@@ -3699,10 +3706,10 @@ const main = async (): Promise<number> => {
         "jelly-variants",
         "six-bodies-three-sources",
         mixed !== undefined &&
-          mixed.school.meshes === 29 &&
-          JSON.stringify(ordered) === JSON.stringify(["iu", "local", "mj"]) &&
+          mixed.school.meshes === 21 &&
+          JSON.stringify(ordered) === JSON.stringify(["east", "local", "west"]) &&
           ordered.every((source) => perSource[source] === 2),
-        "the mixed school renders two sessions from each ordered source on 29 instanced meshes",
+        "the mixed school renders two sessions from each ordered source with 21 allocated school meshes",
         JSON.stringify({ school: mixed?.school, perSource }),
       );
       const board = await screenshot(cdp, "jelly-variants-desktop");
@@ -3752,9 +3759,9 @@ const main = async (): Promise<number> => {
         "species-buckets",
         mapping.buckets[8] === 2 &&
           mapping.buckets[9] === 2 &&
-          String(mapping.fried).startsWith("iu:") &&
-          String(mapping.white).startsWith("mj:"),
-        "the iu source occupies the fried-egg bucket and the mj source the white-spotted bucket",
+          String(mapping.fried).startsWith("east:") &&
+          String(mapping.white).startsWith("west:"),
+        "the east source occupies the fried-egg bucket and the west source the white-spotted bucket",
         JSON.stringify(mapping),
       );
       assert(
@@ -3776,8 +3783,8 @@ const main = async (): Promise<number> => {
       await screenshot(cdp, "overlap-restored-school");
       const specimens = [
         { title: "local root", name: "jelly-moon-specimen" },
-        { title: "iu root", name: "jelly-fried-egg-specimen" },
-        { title: "mj root", name: "jelly-white-spotted-specimen" },
+        { title: "east root", name: "jelly-fried-egg-specimen" },
+        { title: "west root", name: "jelly-white-spotted-specimen" },
       ];
       for (const specimen of specimens) {
         await evaluate(

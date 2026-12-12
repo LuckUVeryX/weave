@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 import { join } from "node:path";
+import { Effect, Schedule } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import {
   eventFrame,
   startFakeOpenCode,
@@ -81,8 +83,8 @@ const extraSources = [
   ...healthSources,
   ...(variantSources
     ? [
-        { id: "iu", upstream: startFakeOpenCode({ sessions: speciesFixture("iu") }) },
-        { id: "mj", upstream: startFakeOpenCode({ sessions: speciesFixture("mj") }) },
+        { id: "east", upstream: startFakeOpenCode({ sessions: speciesFixture("east") }) },
+        { id: "west", upstream: startFakeOpenCode({ sessions: speciesFixture("west") }) },
       ]
     : []),
 ];
@@ -140,11 +142,7 @@ process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
 
 try {
-  let serverPort: number | undefined;
-  let resolvePort: (port: number) => void = () => {};
-  const portReady = new Promise<number>((resolve) => {
-    resolvePort = resolve;
-  });
+  const portReady = Promise.withResolvers<number>();
 
   const drain = async (
     stream: ReadableStream<Uint8Array>,
@@ -166,18 +164,19 @@ try {
   void drain(server.stdout, (text) => {
     output += text;
     const match = /Listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(output);
-    if (match?.[1] !== undefined) resolvePort(Number(match[1]));
+    if (match?.[1] !== undefined) portReady.resolve(Number(match[1]));
   });
   void drain(server.stderr, () => {});
 
-  const port = await Promise.race([portReady, Bun.sleep(15_000).then(() => undefined)]);
+  const port = await Effect.promise(() => portReady.promise).pipe(
+    Effect.timeout("15 seconds"),
+    Effect.mapError(
+      () => new Error(`The Weave server did not report its listener within 15 s.\n${output}`),
+    ),
+    Effect.runPromise,
+  );
 
-  if (port === undefined) {
-    throw new Error(`The Weave server did not report its listener within 15 s.\n${output}`);
-  }
-
-  serverPort = port;
-  const weaveUrl = `http://127.0.0.1:${serverPort}`;
+  const weaveUrl = `http://127.0.0.1:${port}`;
 
   const reservePort = async (): Promise<number> => {
     const reservation = Bun.serve({
@@ -192,16 +191,8 @@ try {
     return reserved;
   };
 
-  const tailscaleIPv4 = (): string | undefined => {
-    const result = Bun.spawnSync(["tailscale", "ip", "-4"]);
-    if (result.exitCode !== 0) return undefined;
-
-    const address = result.stdout.toString().trim().split("\n")[0];
-    return address === undefined || address.length === 0 ? undefined : address;
-  };
-
   const vitePort = await reservePort();
-  const host = process.env.WEAVE_DEV_HOST ?? tailscaleIPv4() ?? "127.0.0.1";
+  const host = process.env.WEAVE_DEV_HOST ?? "127.0.0.1";
   const serving = preview ? "preview" : "dev";
   vite = Bun.spawn({
     cmd: ["bun", "run", serving, "--", "--host", host, "--port", String(vitePort), "--strictPort"],
@@ -213,7 +204,7 @@ try {
 
   const uiUrl = `http://${host}:${vitePort}/`;
   const baseTime = Date.now();
-  const directory = "/Users/mira/Code";
+  const directory = "/work";
 
   const baseSessions: ReadonlyArray<SessionFixture> = [
     {
@@ -399,7 +390,7 @@ try {
                     title:
                       "Inspect the selected session without losing its place in the shared tank, even when its real title runs across several lines",
                     directory:
-                      "/Users/mira/Code/a-project-with-a-long-directory-name/another-long-component/weave",
+                      "/work/a-project-with-a-long-directory-name/another-long-component/weave",
                   }
                 : session,
           ),
@@ -474,38 +465,38 @@ try {
       ? [
           {
             name: "variant-attention",
-            description: "A pending permission on the iu source root, leaving six bodies.",
+            description: "A pending permission on the east source root, leaving six bodies.",
             apply: async () => {
-              const iu = extraSources.find((source) => source.id === "iu");
-              if (iu === undefined) return;
-              iu.upstream.events.send(
+              const east = extraSources.find((source) => source.id === "east");
+              if (east === undefined) return;
+              east.upstream.events.send(
                 eventFrame(
                   "permission.asked",
                   {
-                    id: "per_iu_1",
-                    sessionID: "ses_iu_root",
+                    id: "per_east_1",
+                    sessionID: "ses_east_root",
                     action: "read",
                     resources: ["*"],
                   },
-                  { id: "evt_iu_attention", created: Date.now(), seq: 1 },
+                  { id: "evt_east_attention", created: Date.now(), seq: 1 },
                 ),
               );
             },
           },
           {
             name: "variant-delete",
-            description: "The iu child leaves without reseeding local, leaving five bodies.",
+            description: "The east child leaves without reseeding local, leaving five bodies.",
             apply: async () => {
-              const iu = extraSources.find((source) => source.id === "iu");
-              if (iu === undefined) throw new Error("variant-delete requires the iu source");
-              iu.upstream.setSessions(
-                speciesFixture("iu").filter((session) => session.id !== "ses_iu_child"),
+              const east = extraSources.find((source) => source.id === "east");
+              if (east === undefined) throw new Error("variant-delete requires the east source");
+              east.upstream.setSessions(
+                speciesFixture("east").filter((session) => session.id !== "ses_east_child"),
               );
-              iu.upstream.events.send(
+              east.upstream.events.send(
                 eventFrame(
                   "session.deleted",
-                  { sessionID: "ses_iu_child" },
-                  { id: "evt_iu_delete", created: Date.now(), seq: 2 },
+                  { sessionID: "ses_east_child" },
+                  { id: "evt_east_delete", created: Date.now(), seq: 2 },
                 ),
               );
               await Bun.sleep(80);
@@ -600,22 +591,14 @@ try {
   const controlPort = control.port;
   if (controlPort === undefined) throw new Error("The mock control server did not report a port.");
 
-  const waitForUI = async (): Promise<void> => {
-    const started = Date.now();
-
-    while (Date.now() - started < 15_000) {
-      try {
-        const response = await fetch(uiUrl);
-        if (response.ok) return;
-      } catch {}
-
-      await Bun.sleep(100);
-    }
-
-    throw new Error(`The Vite client did not answer at ${uiUrl} within 15 s.`);
-  };
-
-  await waitForUI();
+  await HttpClient.get(uiUrl).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.retry(Schedule.spaced("100 millis")),
+    Effect.timeout("15 seconds"),
+    Effect.mapError(() => new Error(`The Vite client did not answer at ${uiUrl} within 15 s.`)),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.runPromise,
+  );
 
   console.log(
     `DEV_READY ${JSON.stringify({
