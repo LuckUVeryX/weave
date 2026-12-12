@@ -1,6 +1,6 @@
-import { Cause, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
+import { Cause, Effect, Layer, Option, Schema, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { UiAtom } from "effect/ui";
 import { Group } from "../shared/rpc.ts";
@@ -14,40 +14,25 @@ const WatchState = Schema.TaggedUnion({
 
 export type WatchState = typeof WatchState.Type;
 
-const connecting: WatchState = { _tag: "Connecting" };
-
 const protocol = Layer.suspend(() =>
   RpcClient.layerProtocolHttp({ url: new URL("/rpc", window.location.origin).href }),
 ).pipe(Layer.provide(RpcSerialization.layerNdjson), Layer.provide(FetchHttpClient.layer));
 
-const watchSessions = Atom.subscriptionRef(
-  Effect.gen(function* () {
-    const state = yield* SubscriptionRef.make<WatchState>(connecting);
-    const watch = Effect.gen(function* () {
-      const client = yield* RpcClient.make(Group);
-      yield* client
-        .watchSessions()
-        .pipe(Stream.runForEach((feed) => SubscriptionRef.set(state, { _tag: "Live", feed })));
-    }).pipe(Effect.provide(protocol));
-
-    const disconnected = SubscriptionRef.update(state, (current): WatchState => ({
-      _tag: "Failed",
-      feed: current._tag === "Connecting" ? [] : current.feed,
-    }));
-
-    yield* watch.pipe(
-      Effect.andThen(disconnected),
-      Effect.catchCauseIf(
-        (cause) => !Cause.hasInterruptsOnly(cause),
-        () => disconnected,
-      ),
-      Effect.forkScoped,
-    );
-    return state;
-  }),
+const watchSessions = Atom.make(
+  RpcClient.make(Group).pipe(
+    Effect.map((client) => client.watchSessions()),
+    Stream.unwrap,
+    Stream.provide(protocol),
+    Stream.rechunk(1),
+    Stream.catchCauseIf(Cause.hasInterruptsOnly, () => Stream.never),
+  ),
 ).pipe(
   Atom.keepAlive,
-  Atom.map((result) => (result._tag === "Success" ? result.value : connecting)),
+  Atom.map((result): WatchState => {
+    if (result._tag === "Initial") return { _tag: "Connecting" };
+    if (result._tag === "Success" && result.waiting) return { _tag: "Live", feed: result.value };
+    return { _tag: "Failed", feed: Option.getOrElse(AsyncResult.value(result), () => []) };
+  }),
 );
 
 export const SessionWatch = UiAtom.share(watchSessions, {
