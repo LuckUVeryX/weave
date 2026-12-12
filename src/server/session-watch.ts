@@ -98,65 +98,44 @@ const getSummary = (
     .get(Session.ID.make(id))
     .pipe(Effect.catchTag("SessionNotFoundError", () => Effect.undefined));
 
-const resolveRoute = (
+const ensureRoute = Effect.fn("SessionWatch.ensureRoute")(function* (
   opencode: OpenCodeSessions.Interface,
   state: WatchState,
-  sessionID: string,
-  summary?: SessionSummary,
-): Effect.Effect<ReadonlyArray<SessionSummary> | undefined, RequestFailed> =>
-  Effect.gen(function* () {
-    const additions: Array<SessionSummary> = [];
-    let currentID = sessionID;
-    let current = summary;
+  session: string | SessionSummary,
+) {
+  const additions: Array<SessionSummary> = [];
+  let current = session;
 
-    while (true) {
-      if (current === undefined) {
-        current = yield* getSummary(opencode, currentID);
-        if (current === undefined) return undefined;
-        if (!state.records.has(currentID)) additions.push(current);
-      }
-
-      if (current.time.archived !== undefined) return undefined;
-      if (current.parentID === undefined) return additions;
-
-      const parentID = current.parentID;
-      const parent = state.records.get(parentID);
-      currentID = parentID;
-      current = parent?.summary;
+  while (true) {
+    if (typeof current === "string") {
+      const summary = yield* getSummary(opencode, current);
+      if (summary === undefined) return false;
+      if (!state.records.has(current)) additions.push(summary);
+      current = summary;
     }
-  });
 
-const record = (
-  opencode: OpenCodeSessions.Interface,
-  state: WatchState,
-  summary: SessionSummary,
-): Effect.Effect<boolean, RequestFailed> =>
-  Effect.gen(function* () {
-    const additions = yield* resolveRoute(opencode, state, summary.id, summary);
-    if (additions === undefined) return false;
+    if (current.time.archived !== undefined) return false;
+    if (current.parentID === undefined) break;
+    current = state.records.get(current.parentID)?.summary ?? current.parentID;
+  }
 
-    for (const addition of additions) remember(state, addition);
-    remember(state, summary);
-    return true;
-  });
+  for (const addition of additions) remember(state, addition);
+  return true;
+});
 
-const transition = (
+const refresh = Effect.fn("SessionWatch.refresh")(function* (
   opencode: OpenCodeSessions.Interface,
   state: WatchState,
   id: string,
-  status: Status,
-): Effect.Effect<boolean, RequestFailed> =>
-  Effect.gen(function* () {
-    const summary = yield* getSummary(opencode, id);
-    if (summary === undefined) return false;
+  status?: Status,
+) {
+  const summary = yield* getSummary(opencode, id);
+  if (summary === undefined) return false;
 
-    const additions = yield* resolveRoute(opencode, state, id, summary);
-    if (additions === undefined) return false;
-
-    for (const addition of additions) remember(state, addition);
-    remember(state, summary, status);
-    return true;
-  });
+  if (!(yield* ensureRoute(opencode, state, summary))) return false;
+  remember(state, summary, status);
+  return true;
+});
 
 const forgetFamily = (state: WatchState, rootID: string): boolean => {
   const root = state.records.get(rootID);
@@ -202,100 +181,89 @@ const forgetSession = (state: WatchState, id: string): boolean => {
   return removed;
 };
 
-const asked = (
+const asked = Effect.fn("SessionWatch.asked")(function* (
   opencode: OpenCodeSessions.Interface,
   state: WatchState,
   kind: Kind,
   requestID: string,
   sessionID: string,
-): Effect.Effect<boolean, RequestFailed> =>
-  Effect.gen(function* () {
-    const additions = yield* resolveRoute(opencode, state, sessionID);
-    if (additions === undefined) return false;
-
-    for (const addition of additions) remember(state, addition);
-    state.pending.set(`${kind}:${requestID}`, { kind, sessionID });
-    return true;
-  });
-
-const replied = (state: WatchState, kind: Kind, requestID: string): boolean => {
-  const key = `${kind}:${requestID}`;
-  if (!state.pending.has(key)) return false;
-
-  state.pending.delete(key);
+) {
+  if (!(yield* ensureRoute(opencode, state, sessionID))) return false;
+  state.pending.set(`${kind}:${requestID}`, { kind, sessionID });
   return true;
-};
+});
 
-const apply = (
+const apply = Effect.fn("SessionWatch.apply")(function* (
   opencode: OpenCodeSessions.Interface,
   state: WatchState,
   event: OpenCodeEvent,
-): Effect.Effect<boolean, RequestFailed> => {
+) {
   switch (event.type) {
     case "session.created":
     case "session.renamed":
     case "session.moved":
     case "session.metadata.updated":
     case "session.viewed":
-      return Effect.gen(function* () {
-        const summary = yield* getSummary(opencode, event.data.sessionID);
-        if (summary === undefined) return false;
-        return yield* record(opencode, state, summary);
-      });
+      return yield* refresh(opencode, state, event.data.sessionID);
     case "session.unarchived":
-      return seed(opencode, state).pipe(Effect.as(true));
+      yield* seed(opencode, state);
+      return true;
     case "session.archived":
-      return Effect.succeed(forgetFamily(state, event.data.sessionID));
+      return forgetFamily(state, event.data.sessionID);
     case "session.deleted":
-      return Effect.succeed(forgetSession(state, event.data.sessionID));
+      return forgetSession(state, event.data.sessionID);
     case "session.execution.started":
-      return transition(opencode, state, event.data.sessionID, "running");
+      return yield* refresh(opencode, state, event.data.sessionID, "running");
     case "session.execution.succeeded":
     case "session.execution.failed":
     case "session.execution.interrupted":
     case "session.idle":
-      return transition(opencode, state, event.data.sessionID, "idle");
+      return yield* refresh(opencode, state, event.data.sessionID, "idle");
     case "session.status":
-      return transition(
+      return yield* refresh(
         opencode,
         state,
         event.data.sessionID,
         event.data.status.type === "idle" ? "idle" : "running",
       );
     case "permission.asked":
-      return asked(opencode, state, "permissions", event.data.id, event.data.sessionID);
+      return yield* asked(opencode, state, "permissions", event.data.id, event.data.sessionID);
     case "permission.replied":
-      return Effect.succeed(replied(state, "permissions", event.data.requestID));
+      return state.pending.delete(`permissions:${event.data.requestID}`);
     case "form.created":
-      return event.data.form.metadata?.kind === "question"
-        ? asked(opencode, state, "questions", event.data.form.id, event.data.form.sessionID)
-        : Effect.succeed(false);
+      if (event.data.form.metadata?.kind !== "question") return false;
+      return yield* asked(
+        opencode,
+        state,
+        "questions",
+        event.data.form.id,
+        event.data.form.sessionID,
+      );
     case "form.replied":
     case "form.cancelled":
-      return Effect.succeed(replied(state, "questions", event.data.id));
+      return state.pending.delete(`questions:${event.data.id}`);
     default:
-      return Effect.succeed(false);
+      return false;
   }
-};
+});
 
-const seed = (
+const seed = Effect.fn("SessionWatch.seed")(function* (
   opencode: OpenCodeSessions.Interface,
   state: WatchState,
-): Effect.Effect<void, RequestFailed> =>
-  Effect.gen(function* () {
-    const [summaries, activeIDs] = yield* Effect.all(
-      [opencode.readSessions, opencode.readActiveIDs],
-      { concurrency: "unbounded" },
-    );
-    const active = new Set<string>(activeIDs);
+) {
+  const [summaries, activeIDs] = yield* Effect.all(
+    [opencode.readSessions, opencode.readActiveIDs],
+    { concurrency: "unbounded" },
+  );
+  const active = new Set<string>(activeIDs);
 
-    for (const summary of summaries) {
-      if (summary.time.archived !== undefined) continue;
-      remember(state, summary, active.has(summary.id) ? "running" : "idle");
-    }
+  for (const summary of summaries) {
+    if (summary.time.archived !== undefined) continue;
+    remember(state, summary, active.has(summary.id) ? "running" : "idle");
+  }
 
-    prune(state);
-  });
+  prune(state);
+});
 
 export interface Interface {
   readonly watchSessions: Stream.Stream<SessionFeed, RequestFailed>;
@@ -321,17 +289,14 @@ const projection = (
 
       const state = makeState();
       yield* seed(opencode, state);
-      return Stream.succeed(sourceFor(id, state)).pipe(
-        Stream.concat(
-          rest.pipe(
-            Stream.mapEffect((event) =>
-              apply(opencode, state, event).pipe(
-                Effect.map((changed) => (changed ? sourceFor(id, state) : undefined)),
-              ),
-            ),
-            Stream.filter((feed) => feed !== undefined),
+      return rest.pipe(
+        Stream.mapEffect((event) =>
+          apply(opencode, state, event).pipe(
+            Effect.map((changed) => (changed ? sourceFor(id, state) : undefined)),
           ),
         ),
+        Stream.filter((feed) => feed !== undefined),
+        Stream.prepend([sourceFor(id, state)]),
       );
     }),
   );
