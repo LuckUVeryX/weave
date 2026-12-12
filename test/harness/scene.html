@@ -43,6 +43,12 @@
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/test/harness/scene.tsx"></script>
+    <script type="module">
+      import { mountSceneProbe } from "./scene.ts";
+
+      const root = document.getElementById("root");
+      if (root === null) throw new Error("Missing #root element.");
+      mountSceneProbe(root);
+    </script>
   </body>
 </html>

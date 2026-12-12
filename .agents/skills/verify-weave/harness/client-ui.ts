@@ -782,7 +782,7 @@ const main = async (): Promise<number> => {
     }
     if (method !== "Network.requestWillBeSent") return;
     if (params?.request?.method !== "POST") return;
-    if (new URL(String(params.request.url)).pathname === "/rpc/") rpcPosts += 1;
+    if (/^\/rpc\/?$/.test(new URL(String(params.request.url)).pathname)) rpcPosts += 1;
   });
 
   await runnerLog(runner);
@@ -792,7 +792,9 @@ const main = async (): Promise<number> => {
   await scenario("live", async () => {
     await waitFor("empty habitat", async () => {
       const current = await habitat(cdp);
-      return current !== undefined && current.school.creatures === 0;
+      return (
+        current !== undefined && current.school.creatures === 0 && current.sourceControls === 1
+      );
     });
     const empty = await habitat(cdp);
     assert(
@@ -1698,16 +1700,19 @@ const main = async (): Promise<number> => {
     );
     await evaluate(
       cdp,
-      `document.querySelector('canvas').dispatchEvent(new PointerEvent('pointerout', {bubbles:true, pointerType:'mouse', relatedTarget:document.body}))`,
+      `document.querySelector('canvas').dispatchEvent(new PointerEvent('pointerleave', {pointerType:'mouse', relatedTarget:document.body}))`,
     );
-    assert(
-      "interaction",
-      "leave-dismisses-preview-immediately",
-      await evaluate(
+    await waitFor("pointer preview clears on leave", async () =>
+      evaluate(
         cdp,
         `document.querySelector('.habitat-caption').hidden && getComputedStyle(document.querySelector('canvas')).cursor !== 'pointer'`,
       ),
-      "leaving the canvas clears pointer preview and cursor without a dismissal timer",
+    );
+    assert(
+      "interaction",
+      "leave-dismisses-preview",
+      true,
+      "leaving the canvas clears pointer preview and cursor",
     );
     await sleep(100);
     const click = await evaluate(
@@ -1834,12 +1839,15 @@ const main = async (): Promise<number> => {
       );
     };
     await openTrace();
+    await click(cdp, 'dialog[open] button[aria-label="Close session"]');
+    await waitFor("close button dismisses drawer", async () => !(await habitat(cdp))?.drawer);
     assert(
       "drawer",
-      "no-close-control",
-      await evaluate(cdp, `!document.querySelector('[aria-label="Close session details"]')`),
-      "the open placard has no close control",
+      "close-control-dismisses-drawer",
+      true,
+      "the placard's Close session button dismisses it",
     );
+    await openTrace();
     const openFocus = await evaluate(
       cdp,
       `(() => {
@@ -1944,14 +1952,14 @@ const main = async (): Promise<number> => {
     writeJson("theme-contrast.json", theme);
     assert(
       "drawer",
-      "shared-neutral-theme-contrast",
-      theme.room === "rgb(3, 4, 4)" &&
-        theme.card === "rgb(12, 12, 11)" &&
-        theme.popover === "rgb(17, 17, 16)" &&
+      "shared-ocean-theme-contrast",
+      theme.room === "rgb(2, 6, 16)" &&
+        theme.card === "rgb(8, 21, 34)" &&
+        theme.popover === "rgb(12, 29, 43)" &&
         theme.text >= 4.5 &&
         theme.muted >= 4.5 &&
         theme.tooltip >= 4.5,
-      "shared near-black and stone tokens keep text at 4.5:1 or better",
+      "the ocean palette keeps text contrast at 4.5:1 or better",
       JSON.stringify(theme),
     );
     assert(
@@ -2225,7 +2233,7 @@ const main = async (): Promise<number> => {
       titleGeometry.title.left >= 0 &&
         titleGeometry.title.right <= 390 &&
         titleGeometry.title.bottom <= titleGeometry.dialog.bottom,
-      "a real long Latin title fits the mobile sheet without a reserved close target",
+      "a real long Latin title fits the mobile sheet",
       JSON.stringify(titleGeometry),
     );
     await evaluate(
@@ -3059,8 +3067,11 @@ const main = async (): Promise<number> => {
     );
     for (let cycle = 0; cycle < 3; cycle += 1) {
       if (cycle > 0) {
-        await click(cdp, "[data-toggle-consumers]");
-        await waitFor("App remount", async () => ((await habitat(cdp))?.calls ?? 0) > 3);
+        await click(cdp, "[data-toggle-app]");
+        await waitFor("App remount with the live feed", async () => {
+          const value = await habitat(cdp);
+          return value !== undefined && value.calls > 3 && value.school.present === 7;
+        });
       }
       await evaluate(
         cdp,
@@ -3081,7 +3092,7 @@ const main = async (): Promise<number> => {
         });
       })()`,
       );
-      await click(cdp, "[data-toggle-consumers]");
+      await click(cdp, "[data-toggle-app]");
       await waitFor(
         "owned GPU devices destroyed",
         async () =>
@@ -3099,6 +3110,7 @@ const main = async (): Promise<number> => {
         memory: window.__retained.stats().memory,
         resources: window.__resources,
         devices: window.__devices,
+        feedState: document.querySelector('[data-feed-state]')?.textContent,
       })`,
       );
       assert(
@@ -3108,6 +3120,7 @@ const main = async (): Promise<number> => {
           teardown.resources.length > 0 &&
           teardown.resources.every((resource: { disposed: boolean }) => resource.disposed) &&
           Object.values(teardown.memory).every((value) => value === 0) &&
+          teardown.devices.length >= cycle + 1 &&
           teardown.devices.every(
             (device: { destroys: number; lost: string }) =>
               device.destroys === 1 && device.lost === "destroyed",
@@ -3115,12 +3128,18 @@ const main = async (): Promise<number> => {
         "actual App unmount stops rendering, removes its canvas, releases engine resources and destroys owned GPU devices",
         JSON.stringify(teardown),
       );
+      assert(
+        "scene",
+        `scene-feed-live-after-unmount-${cycle + 1}`,
+        teardown.feedState === "Live",
+        "the persistent feed readout stays live after the App unmounts",
+      );
     }
     assert(
       "scene",
       "scene-one-rpc-connection",
-      rpcPosts === 1 && (await evaluate(cdp, "window.__devices.length >= 3")),
-      "one RPC POST stays alive across three StrictMode App mount/unmount cycles, with every owned device destroyed",
+      rpcPosts === 1,
+      "one RPC POST keeps the feed live across three App mount and unmount cycles",
       `posts=${rpcPosts}`,
     );
     await cdp.send("Page.removeScriptToEvaluateOnNewDocument", {
@@ -3628,39 +3647,15 @@ const main = async (): Promise<number> => {
 
       const aggregates = await evaluate(
         cdp,
-        `(async () => {
-          const { default: { createElement } } = await import('/node_modules/.vite/deps/react.js');
-          const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js');
-          const { default: { flushSync } } = await import('/node_modules/.vite/deps/react-dom.js');
-          const { SourceControls } = await import('/src/client/habitat/SourceControls.tsx');
-          const host = document.createElement('div');
-          document.body.append(host);
-          const root = createRoot(host);
-          const states = [];
-          try {
-            for (const kind of ['connected', 'connecting', 'unavailable']) {
-              const feed = ['alpha', 'beta'].map(id => ({ id, health: { kind }, sessions: [] }));
-              flushSync(() => root.render(createElement(SourceControls, { feed })));
-              const button = host.querySelector('button');
-              states.push({ kind, count: host.querySelectorAll('button').length,
-                health: button.dataset.health, color: getComputedStyle(button).color,
-                mark: button.querySelector('svg').innerHTML });
-            }
-            flushSync(() => root.render(createElement(SourceControls, { feed: [] })));
-            return { states, empty: host.childElementCount === 0 };
-          } finally {
-            root.unmount();
-            host.remove();
-          }
-        })()`,
+        `import('/test/harness/scene.ts').then(({ readSourceAggregates }) => readSourceAggregates())`,
       );
       assert(
         "source-controls",
         "aggregate-states-and-empty",
         aggregates.empty &&
           aggregates.states.every(
-            (state: { kind: string; health: string; count: number }) =>
-              state.count === 1 && state.kind === state.health,
+            (state: { kind: string; health: string; count: number; mark?: string }) =>
+              state.count === 1 && state.kind === state.health && Boolean(state.mark),
           ) &&
           new Set(aggregates.states.map((state: { color: string }) => state.color)).size === 3 &&
           new Set(aggregates.states.map((state: { mark: string }) => state.mark)).size === 3,

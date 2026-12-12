@@ -53,6 +53,16 @@ describe("habitat model", () => {
     expect(byKey(model.creatures).get("local:ses_child")?.session.status).toBe("idle");
   });
 
+  test("scene ordering and session lookup share one projection per feed", () => {
+    const sessions = feed([session("b"), session("a")]);
+    const projection = projectFeed(sessions);
+    const { creaturesByKey } = projection;
+
+    expect(projectFeed(sessions)).toBe(projection);
+    expect([...creaturesByKey.keys()]).toEqual(["local:a", "local:b"]);
+    expect(creaturesByKey.get("local:a")).toBe(projection.creatures[0]);
+  });
+
   test("a same-id session in another source is not the parent", () => {
     const model = projectFeed([
       {

@@ -1,18 +1,26 @@
-import { Session } from "@opencode/client/effect";
 import { Schema } from "effect";
 
+const sessionID = Schema.String.check(Schema.isStartingWith("ses"));
+
 const SessionSummaryFields = {
-  id: Session.Info.fields.id,
-  parentID: Session.Info.fields.parentID,
-  title: Session.Info.fields.title,
-  outcome: Session.Info.fields.outcome,
-  time: Session.Info.fields.time,
+  id: sessionID,
+  parentID: Schema.optionalKey(sessionID),
+  title: Schema.optionalKey(Schema.String),
+  outcome: Schema.optionalKey(Schema.Literals(["succeeded", "failed", "interrupted"])),
+  time: Schema.Struct({
+    created: Schema.Finite,
+    updated: Schema.Finite,
+    busy: Schema.optionalKey(Schema.Finite),
+    idle: Schema.optionalKey(Schema.Finite),
+    viewed: Schema.optionalKey(Schema.Finite),
+    archived: Schema.optionalKey(Schema.Finite),
+  }),
   location: Schema.Struct({
-    directory: Session.Info.fields.location.fields.directory,
+    directory: Schema.String,
   }),
 };
 
-export const SessionSummary = Schema.toEncoded(Schema.Struct(SessionSummaryFields)).annotate({
+const SessionSummary = Schema.Struct(SessionSummaryFields).annotate({
   identifier: "SessionSummary",
 });
 
@@ -25,13 +33,11 @@ export const SessionAttention = Schema.Struct({
 
 export interface SessionAttention extends Schema.Schema.Type<typeof SessionAttention> {}
 
-export const SessionView = Schema.toEncoded(
-  Schema.Struct({
-    ...SessionSummaryFields,
-    status: Schema.Literals(["idle", "running"]),
-    attention: SessionAttention,
-  }),
-).annotate({ identifier: "SessionView" });
+export const SessionView = Schema.Struct({
+  ...SessionSummaryFields,
+  status: Schema.Literals(["idle", "running"]),
+  attention: SessionAttention,
+}).annotate({ identifier: "SessionView" });
 
 export interface SessionView extends Schema.Schema.Type<typeof SessionView> {}
 

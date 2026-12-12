@@ -32,7 +32,7 @@ and upstream recovery keeps the last school without a transport notice.
 - `drawer` selects a real child, checks its source, basename, status, and
   focus-only path tooltip, and copies its exact context through the native title
   button. The fixed mobile sheet preserves the canvas and camera, and closes
-  with Escape or an outside tap. Shared near-black and stone theme tokens
+  with Escape or an outside tap. The shared ocean colors
   provide at least 4.5:1 text contrast.
 - `specimen` checks one nonmodal 340px placard at 1280, 1440, and 1920 desktop
   widths and a DPR change. The isolated close-up is compared with the board using
@@ -197,8 +197,8 @@ readable.
 - **Scene.** The helper opens `/test/harness/scene.html` and checks actual App
   WebGPU rendering, a CSS resize to 448 pixels, and a feed update that retains
   the scene and device. Three unmounts remove the canvases, stop rendering, dispose
-  geometry and materials, reset engine resources, and destroy every owned StrictMode GPU device. One RPC POST
-  stays alive through the persistent feed consumer.
+  geometry and materials, reset engine resources, and destroy every owned GPU
+  device. The persistent feed readout stays live on one RPC POST.
 - **Disconnect.** The `disconnect` case ends the current upstream event stream.
   A typed watcher observes reconnecting and connected health. The browser keeps
   seven animals with no transport notice after recovery.
@@ -213,6 +213,8 @@ readable.
   Releasing the seeds updates pinned glyphs without adding status text. Aborting
   the browser's live RPC request removes the stale source trigger and rows and
   leaves only "Disconnected. Refresh the page." in `role="status"`.
+  An Effect UI mount checks the aggregate glyphs for uniformly connected,
+  connecting, and unavailable sources. An empty feed renders no disclosure.
   Evidence is in `source-controls.json` and `source-*.png` screenshots.
 - **Proof.** Use `manifest.json`, `checks.json`, `dev-mock-*.log`,
   `dev-mock.json`, `cleanup.json`, and `post-cleanup.json`, plus the

@@ -33,6 +33,12 @@ export interface HabitatModel {
   readonly densityScale: number;
 }
 
+interface FeedProjection extends HabitatModel {
+  readonly creaturesByKey: ReadonlyMap<string, CreatureModel>;
+}
+
+const projections = new WeakMap<SessionFeed, FeedProjection>();
+
 const creatureKey = (sourceID: string, sessionID: string): string => `${sourceID}:${sessionID}`;
 
 const fnv1a = (value: string): number => {
@@ -61,7 +67,10 @@ const densityScaleFor = (count: number): number =>
 const compare = (left: CreatureModel, right: CreatureModel): number =>
   left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
 
-export const projectFeed = (feed: SessionFeed): HabitatModel => {
+export const projectFeed = (feed: SessionFeed): FeedProjection => {
+  const cached = projections.get(feed);
+  if (cached !== undefined) return cached;
+
   const creatures: Array<CreatureModel> = [];
 
   for (const [sourceIndex, source] of feed.entries()) {
@@ -85,10 +94,13 @@ export const projectFeed = (feed: SessionFeed): HabitatModel => {
 
   creatures.sort(compare);
 
-  return {
+  const projection = {
     creatures,
+    creaturesByKey: new Map(creatures.map((creature) => [creature.key, creature])),
     densityScale: densityScaleFor(creatures.length),
   };
+  projections.set(feed, projection);
+  return projection;
 };
 
 export interface ModelDiff {

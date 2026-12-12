@@ -101,8 +101,8 @@ configuration change.
 
 ## How it runs
 
-A Bun server reads sessions from your OpenCode servers. A React client draws the
-tank with Three.js from one shared live connection.
+A Bun server reads sessions from your OpenCode servers. The Effect UI client
+draws the tank with Three.js and uses one shared live connection.
 
 The tank shows no visible session list, dashboard, or navigation at rest. The
 water makes one orbit in about eight minutes. Jellies pass through one another.

@@ -1,53 +1,56 @@
-import { useAtomValue } from "@effect/atom-react";
-import { Effect, Layer, Stream, SubscriptionRef } from "effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as Atom from "effect/reactivity/Atom";
+import { Cause, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { Atom } from "effect/reactivity";
 import { RpcClient, RpcSerialization } from "effect/rpc";
+import { UiAtom } from "effect/ui";
 import { Group } from "../shared/rpc.ts";
-import type { SessionFeed } from "../shared/session.ts";
+import { SessionFeed } from "../shared/session.ts";
 
-export type WatchState =
-  | { readonly _tag: "Connecting" }
-  | { readonly _tag: "Live"; readonly feed: SessionFeed }
-  | { readonly _tag: "Failed"; readonly feed: SessionFeed };
+const WatchState = Schema.TaggedUnion({
+  Connecting: {},
+  Live: { feed: SessionFeed },
+  Failed: { feed: SessionFeed },
+});
 
-const initial: WatchState = { _tag: "Connecting" };
+export type WatchState = typeof WatchState.Type;
 
-const protocol = RpcClient.layerProtocolHttp({
-  url: new URL("/rpc", window.location.origin).toString(),
-}).pipe(Layer.provide(RpcSerialization.layerNdjson), Layer.provide(FetchHttpClient.layer));
+const connecting: WatchState = { _tag: "Connecting" };
 
-const makeClient = RpcClient.make(Group);
+const protocol = Layer.suspend(() =>
+  RpcClient.layerProtocolHttp({ url: new URL("/rpc", window.location.origin).href }),
+).pipe(Layer.provide(RpcSerialization.layerNdjson), Layer.provide(FetchHttpClient.layer));
 
-export const watchSessions = Atom.keepAlive(
-  Atom.subscriptionRef(
-    Effect.gen(function* () {
-      const state = yield* SubscriptionRef.make<WatchState>(initial);
-      const client = yield* makeClient;
+export const watchSessions = Atom.subscriptionRef(
+  Effect.gen(function* () {
+    const state = yield* SubscriptionRef.make<WatchState>(connecting);
+    const watch = Effect.gen(function* () {
+      const client = yield* RpcClient.make(Group);
+      yield* client
+        .watchSessions()
+        .pipe(Stream.runForEach((feed) => SubscriptionRef.set(state, { _tag: "Live", feed })));
+    }).pipe(Effect.provide(protocol));
 
-      yield* client.watchSessions().pipe(
-        Stream.runForEach((feed) => SubscriptionRef.set(state, { _tag: "Live", feed })),
-        Effect.matchCauseEffect({
-          onFailure: () =>
-            SubscriptionRef.update(state, (current): WatchState => ({
-              _tag: "Failed",
-              feed: current._tag === "Connecting" ? [] : current.feed,
-            })),
-          onSuccess: () =>
-            SubscriptionRef.update(state, (current): WatchState => ({
-              _tag: "Failed",
-              feed: current._tag === "Connecting" ? [] : current.feed,
-            })),
-        }),
-        Effect.forkScoped,
-      );
+    const disconnected = SubscriptionRef.update(state, (current): WatchState => ({
+      _tag: "Failed",
+      feed: current._tag === "Connecting" ? [] : current.feed,
+    }));
 
-      return state;
-    }).pipe(Effect.provide(protocol)),
-  ),
+    yield* watch.pipe(
+      Effect.andThen(disconnected),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        () => disconnected,
+      ),
+      Effect.forkScoped,
+    );
+    return state;
+  }),
+).pipe(
+  Atom.keepAlive,
+  Atom.map((result) => (result._tag === "Success" ? result.value : connecting)),
 );
 
-export const useWatchState = (): WatchState => {
-  const result = useAtomValue(watchSessions);
-  return result._tag === "Success" ? result.value : initial;
-};
+export const SessionWatch = UiAtom.share(watchSessions, {
+  name: "SessionWatch",
+  schema: WatchState,
+});

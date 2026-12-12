@@ -8,7 +8,7 @@ import {
 import { Config, Context, Effect, Layer, Option, Record, Redacted, Schema, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { RequestFailed } from "../shared/errors.ts";
-import { SessionSummary } from "../shared/session.ts";
+import type { SessionSummary } from "../shared/session.ts";
 
 export interface Interface {
   readonly get: (
@@ -99,8 +99,18 @@ const watchEventTypes = [
   "form.cancelled",
 ] as const;
 
+const { id, parentID, title, outcome, time, location } = Session.Info.fields;
+const OpenCodeSessionSummary = Schema.Struct({
+  id,
+  parentID,
+  title,
+  outcome,
+  time,
+  location: Schema.Struct({ directory: location.fields.directory }),
+});
+
 const summarize = (session: Session.Info): Effect.Effect<SessionSummary, RequestFailed> =>
-  Schema.encodeEffect(SessionSummary.schema)(session).pipe(
+  Schema.encodeEffect(OpenCodeSessionSummary)(session).pipe(
     Effect.mapError(() => new RequestFailed()),
   );
 

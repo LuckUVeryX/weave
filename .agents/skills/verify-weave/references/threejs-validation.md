@@ -4,8 +4,8 @@ Status: partial. The production client now renders the Kreisel habitat with
 `three/webgpu` from the existing `three` dependency. The
 [client habitat UI](../features/client-sessions-ui.md) smoke proves the real
 feed becomes animals on a live GPU backend, with draw calls and triangles. A
-development page at `/test/harness/scene.html` mounts the actual `App` under
-StrictMode and the same `RegistryProvider` as the application entry point.
+development page at `/test/harness/scene.html` mounts the actual `App` with
+Effect UI. The toggle mounts and unmounts `App` within one atom registry.
 
 Read the installed Three.js API and release notes before applying examples
 written for another version.
@@ -33,8 +33,8 @@ nothing, and the hook has no fallback size.
 - Three App unmounts remove the canvas and development reference, stop render
   calls and the animation loop, dispose scene geometry and materials, and reset
   engine resource counts.
-- Every device created by three StrictMode mounts receives exactly one native
-  `destroy()` call and resolve `device.lost` with reason `destroyed`.
+- Every device created by the three App mounts receives exactly one native
+  `destroy()` call. Its `device.lost` promise resolves with reason `destroyed`.
 - One `POST /rpc` stays alive across those mounts through the page's feed consumer.
 
 The run enables WebGPU in headless Chrome and permits a SwiftShader fallback.
