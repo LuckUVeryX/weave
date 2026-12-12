@@ -20,7 +20,7 @@ const protocol = Layer.suspend(() =>
   RpcClient.layerProtocolHttp({ url: new URL("/rpc", window.location.origin).href }),
 ).pipe(Layer.provide(RpcSerialization.layerNdjson), Layer.provide(FetchHttpClient.layer));
 
-export const watchSessions = Atom.subscriptionRef(
+const watchSessions = Atom.subscriptionRef(
   Effect.gen(function* () {
     const state = yield* SubscriptionRef.make<WatchState>(connecting);
     const watch = Effect.gen(function* () {

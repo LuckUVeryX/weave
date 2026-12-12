@@ -15,7 +15,7 @@ import {
 import type { Extent, InstanceAttributes, JellyDetail, PhaseGeometry } from "./geometry.ts";
 import { createJellyMaterials, disposeMaterials } from "./materials.ts";
 import type { JellyMaterials } from "./materials.ts";
-import { diffModel, scaleFactor } from "./model.ts";
+import { fnv1a, scaleFactor } from "./model.ts";
 import type { CreatureModel, HabitatModel, JellySpecies } from "./model.ts";
 import { CELL_COUNT, assetFor, createSpeciesAssets } from "./species/index.ts";
 import type { SpeciesAssets } from "./species/index.ts";
@@ -26,7 +26,7 @@ const ARRIVE_SECONDS = 2.4;
 const DEPART_SECONDS = 2.4;
 const INITIAL_FADE_SECONDS = 0.9;
 const REDUCED_SECONDS = 0.25;
-const MIN_INSTANCE_CAPACITY = 64;
+const capacityFor = (count: number) => 2 ** Math.ceil(Math.log2(Math.max(64, count)));
 const RESPONSE_SECONDS = { size: 1.1, status: 1.4, heading: 600, velocity: 5 };
 const ORIENTATION = {
   rollRadians: 0.32,
@@ -170,16 +170,14 @@ export class School {
   constructor({
     scene,
     water,
-    capacity,
-    detail,
+    count = 0,
     reduced,
     clover,
     spotted,
   }: {
     readonly scene: THREE.Scene;
     readonly water: Water;
-    readonly capacity: number;
-    readonly detail: JellyDetail;
+    readonly count?: number;
     readonly reduced: boolean;
     readonly clover: THREE.Texture;
     readonly spotted: THREE.Texture;
@@ -187,9 +185,9 @@ export class School {
     this.scene = scene;
     this.water = water;
     this.reduced = reduced;
-    this.detail = detail;
-    this.capacity = capacity;
-    this.slots = capacity + 1;
+    this.detail = detailFor(count);
+    this.capacity = capacityFor(count);
+    this.slots = this.capacity + 1;
     this.buckets = Array.from({ length: CELL_COUNT }, () => createInstanceAttributes(this.slots));
     this.morphData = [];
     this.morphTextures = [];
@@ -201,7 +199,7 @@ export class School {
       { length: Math.max(...this.assets.list.map((asset) => asset.parts.length)) },
       () => new THREE.Matrix4(),
     );
-    this.build(detail);
+    this.build(this.detail);
   }
 
   private build(detail: JellyDetail): void {
@@ -316,7 +314,7 @@ export class School {
   }
 
   private resize(capacity: number, detail: JellyDetail): void {
-    if (capacity === this.capacity && sameDetail(this.detail, detail)) return;
+    if (capacity === this.capacity && this.detail === detail) return;
     this.teardownGeometry();
     this.capacity = capacity;
     this.slots = capacity + 1;
@@ -326,35 +324,21 @@ export class School {
   }
 
   applyModel(model: HabitatModel): void {
-    const previous = new Map<string, CreatureModel>();
-    for (const [key, body] of this.bodies) previous.set(key, body.model);
-
-    const diff = diffModel(previous, model);
-    const needed = Math.max(1, this.bodies.size + diff.added.length);
-    const capacity = Math.max(MIN_INSTANCE_CAPACITY, 2 ** Math.ceil(Math.log2(needed)));
-    this.resize(capacity, detailFor(model.creatures.length));
+    const added = model.creatures.filter(({ key }) => !this.bodies.has(key));
+    this.resize(capacityFor(this.bodies.size + added.length), detailFor(model.creatures.length));
 
     const first = this.first;
     this.first = false;
 
     const total = model.creatures.length;
     const spread = first || this.bodies.size === 0;
-    const added = spread
-      ? [...diff.added].sort((left, right) => {
-          const priority = placementPriority(left.key) - placementPriority(right.key);
-          return priority || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
-        })
-      : diff.added;
-    for (const creature of added) {
-      this.bodies.set(
-        creature.key,
-        this.createBody(creature, model.densityScale, first, spread, this.bodies.size, total),
-      );
-    }
-
-    for (const creature of diff.retained) {
-      const body = this.bodies.get(creature.key);
-      if (body === undefined) continue;
+    for (const body of this.bodies.values()) {
+      const creature = model.creaturesByKey.get(body.key);
+      if (creature === undefined) {
+        body.present = false;
+        body.presenceRate = 1 / (this.reduced ? REDUCED_SECONDS : DEPART_SECONDS);
+        continue;
+      }
       body.model = creature;
       body.present = true;
       body.sizeTarget = model.densityScale * scaleFactor(creature);
@@ -363,11 +347,17 @@ export class School {
       }
     }
 
-    for (const key of diff.removed) {
-      const body = this.bodies.get(key);
-      if (body === undefined) continue;
-      body.present = false;
-      body.presenceRate = 1 / (this.reduced ? REDUCED_SECONDS : DEPART_SECONDS);
+    if (spread) {
+      added.sort((left, right) => {
+        const priority = placementPriority(left.key) - placementPriority(right.key);
+        return priority || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
+      });
+    }
+    for (const creature of added) {
+      this.bodies.set(
+        creature.key,
+        this.createBody(creature, model.densityScale, first, spread, this.bodies.size, total),
+      );
     }
     this.stale = true;
   }
@@ -830,12 +820,6 @@ const markMatrixRange = (mesh: THREE.InstancedMesh, instances: number): void => 
   attribute.needsUpdate = true;
 };
 
-const sameDetail = (left: JellyDetail, right: JellyDetail): boolean =>
-  left.rows === right.rows &&
-  left.cols === right.cols &&
-  left.armStations === right.armStations &&
-  left.armColumns === right.armColumns;
-
 const support = (
   extent: Extent,
   axis: THREE.Vector3,
@@ -851,15 +835,6 @@ const support = (
 const smoothstep = (value: number): number => {
   const t = Math.min(1, Math.max(0, value));
   return t * t * (3 - 2 * t);
-};
-
-const fnv1a = (key: string): number => {
-  let state = 2166136261;
-  for (let index = 0; index < key.length; index += 1) {
-    state ^= key.charCodeAt(index);
-    state = Math.imul(state, 16777619);
-  }
-  return state >>> 0;
 };
 
 const mulberry32 = (seed: number): (() => number) => {

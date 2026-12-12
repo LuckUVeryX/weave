@@ -19,14 +19,8 @@ const SourcePopover = Mount.make("SourcePopover", {}, (root: HTMLDivElement) =>
     if (!(button instanceof HTMLButtonElement) || !(details instanceof HTMLDivElement)) {
       return yield* Effect.die("Source controls require a trigger and a popover");
     }
-    const { signal } = yield* Effect.acquireRelease(
-      Effect.sync(() => new AbortController()),
-      (controller) =>
-        Effect.sync(() => {
-          controller.abort();
-          details.hidePopover();
-        }),
-    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => details.hidePopover()));
+    const signal = yield* Effect.abortSignal;
     let pinned = false;
     root.addEventListener(
       "pointerleave",

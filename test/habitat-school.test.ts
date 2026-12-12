@@ -68,8 +68,6 @@ const schoolWith = (spotted: THREE.Texture = new THREE.Texture()) => {
     school: new School({
       scene,
       water,
-      capacity: 64,
-      detail: detailFor(0),
       reduced: true,
       clover: new THREE.Texture(),
       spotted,

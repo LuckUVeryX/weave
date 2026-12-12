@@ -3,7 +3,6 @@ import { expect, test } from "vitest";
 
 import { BEAT_SECONDS } from "../src/client/habitat/constants.ts";
 import { PHASE_BUCKETS } from "../src/client/habitat/geometry.ts";
-import { detailFor } from "../src/client/habitat/geometry.ts";
 import { Kreisel } from "../src/client/habitat/kreisel.ts";
 import { projectFeed } from "../src/client/habitat/model.ts";
 import { School } from "../src/client/habitat/school.ts";
@@ -15,8 +14,6 @@ test.each(["same bucket", "reentered phase buckets"])("picks published positions
   const school = new School({
     scene,
     water: new Water(kreisel),
-    capacity: 64,
-    detail: detailFor(1),
     reduced: true,
     clover: new THREE.Texture(),
     spotted: new THREE.Texture(),
@@ -70,8 +67,6 @@ test.each(["east", "west"])("picks a %s body in its static species bucket", (sou
   const school = new School({
     scene,
     water: new Water(kreisel),
-    capacity: 64,
-    detail: detailFor(1),
     reduced: true,
     clover: new THREE.Texture(),
     spotted: new THREE.Texture(),

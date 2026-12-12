@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 
 import type { Extent } from "../geometry.ts";
 
-export interface SpeciesPart {
+interface SpeciesPart {
   readonly geometry: THREE.BufferGeometry;
   readonly material: THREE.Material;
 }

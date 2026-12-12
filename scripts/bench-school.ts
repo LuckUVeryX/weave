@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import * as THREE from "three/webgpu";
 
-import { detailFor } from "../src/client/habitat/geometry.ts";
 import { Kreisel } from "../src/client/habitat/kreisel.ts";
-import { projectFeed } from "../src/client/habitat/model.ts";
-import type { HabitatModel, JellySpecies } from "../src/client/habitat/model.ts";
+import type { JellySpecies } from "../src/client/habitat/model.ts";
+import { fixture } from "../test/harness/benchmark-fixture.ts";
 import { School } from "../src/client/habitat/school.ts";
 import { Water } from "../src/client/habitat/water.ts";
 
@@ -12,23 +11,6 @@ const SIZES = [100, 500, 1000];
 const WARM_STEPS = 120;
 const MEASURED_STEPS = 300;
 const STEP_SECONDS = 1 / 60;
-const SOURCES = ["local", "east", "west"];
-
-const roster = (size: number): HabitatModel =>
-  projectFeed(
-    SOURCES.map((id, source) => ({
-      id,
-      health: { kind: "connected" },
-      sessions: Array.from({ length: Math.ceil((size - source) / SOURCES.length) }, (_, index) => ({
-        id: `session-${index}`,
-        title: `Session ${index}`,
-        time: { created: 1_700_000_000_000, updated: 1_700_000_000_000 },
-        location: { directory: `/bench/${id}` },
-        status: index % 3 === 0 ? "running" : "idle",
-        attention: { permissions: Number(index % 13 === 0), questions: Number(index % 11 === 0) },
-      })),
-    })),
-  );
 
 const timing = (samples: Array<number>) => {
   const sorted = samples.toSorted((a, b) => a - b);
@@ -43,19 +25,17 @@ const benchmark = (size: number) => {
   const scene = new THREE.Scene();
   const kreisel = new Kreisel(scene);
   const water = new Water(kreisel);
-  water.setFlow("cw");
   const school = new School({
     scene,
     water,
-    capacity: 64,
-    detail: detailFor(0),
+    count: size,
     reduced: false,
     clover: new THREE.Texture(),
     spotted: new THREE.Texture(),
   });
 
   try {
-    const model = roster(size);
+    const model = fixture(size);
     assert.equal(model.creatures.length, size);
     school.applyModel(model);
 

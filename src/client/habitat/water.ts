@@ -4,7 +4,6 @@ import { ORBIT_SECONDS, TAU } from "./constants.ts";
 
 const FLOW = {
   referenceOrbitSeconds: 168,
-  reversalSeconds: 2.8,
   vorticitySampleDistance: 0.14,
   coreSpeedFraction: 0.68,
   shoulderSpeedFraction: 0.32,
@@ -67,8 +66,6 @@ export class Water {
   readonly omega0: number;
   readonly flowScale: number;
   time = 0;
-  flow = -1;
-  target = -1;
   readonly kreisel: {
     readonly radius: number;
     readonly halfDepth: number;
@@ -112,15 +109,8 @@ export class Water {
     return out;
   }
 
-  setFlow(name: "cw" | "ccw"): void {
-    this.target = name === "ccw" ? 1 : -1;
-  }
-
   advance(dt: number): void {
     this.time += dt;
-    const ease = 1 - Math.exp(-dt / FLOW.reversalSeconds);
-    this.flow += (this.target - this.flow) * ease;
-    if (Math.abs(this.target - this.flow) < 1e-5) this.flow = this.target;
   }
 
   velocityAt(x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
@@ -149,12 +139,12 @@ export class Water {
         FLOW.shoulderSpeedFraction *
           smoothstep(FLOW.shoulderStartRadiusFraction, FLOW.shoulderEndRadiusFraction, rr)) *
       (1 - FLOW.rimSlowdown * smoothstep(FLOW.rimStartRadiusFraction, 1.0, rr));
-    const speed = this.omega0 * this.flow * profile * r;
+    const speed = -this.omega0 * profile * r;
 
     let vx = tx * speed;
     let vy = ty * speed;
 
-    const amp = EDDY.amplitude * this.flowScale * this.flow * profile;
+    const amp = -EDDY.amplitude * this.flowScale * profile;
     const p1 = EDDY.xPhaseRadians + this.time * EDDY.xRadiansPerSecond;
     const p2 = EDDY.yPhaseRadians - this.time * EDDY.yRadiansPerSecond;
     const p3 = EDDY.zPhaseRadians + this.time * EDDY.zRadiansPerSecond;

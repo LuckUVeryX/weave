@@ -1,11 +1,9 @@
-import { Effect, Schema, Stream } from "effect";
+import { Clock, Effect, Schedule, Schema, Stream } from "effect";
 import { Component, Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import type { CreatureModel } from "./model.ts";
 import { directoryName } from "./directory-name.ts";
-
-const RELATIVE_TIME_REFRESH_MS = 30_000;
 
 const attentionText = (item: CreatureModel): string => {
   const { permissions, questions } = item.session.attention;
@@ -85,24 +83,20 @@ const OpenPlacard = Mount.make(
 const RelativeTime = Mount.make(
   "RelativeTime",
   { args: { updated: Schema.Finite } },
-  (node: HTMLTimeElement, initial, changes) =>
-    Effect.gen(function* () {
-      let { updated } = initial;
-      const paint = () => {
-        const text = relativeTime(updated, Date.now());
-        if (node.textContent !== text) node.textContent = text;
-      };
-      yield* Effect.acquireRelease(
-        Effect.sync(() => window.setInterval(paint, RELATIVE_TIME_REFRESH_MS)),
-        (timer) => Effect.sync(() => window.clearInterval(timer)),
-      );
-      return yield* Stream.runForEach(changes, (next) =>
+  (node: HTMLTimeElement, _, changes) =>
+    changes.pipe(
+      Stream.switchMap(({ updated }) =>
+        Stream.fromEffectSchedule(Clock.currentTimeMillis, Schedule.spaced("30 seconds")).pipe(
+          Stream.map((now) => relativeTime(updated, now)),
+        ),
+      ),
+      Stream.changes,
+      Stream.runForEach((text) =>
         Effect.sync(() => {
-          updated = next.updated;
-          paint();
+          node.textContent = text;
         }),
-      );
-    }).pipe(Effect.scoped),
+      ),
+    ),
 );
 
 export function sessionPlacard<Message>(

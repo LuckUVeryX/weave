@@ -37,9 +37,7 @@
   },
   "include": [
     "src/**/*.ts",
-    "src/**/*.tsx",
     "test/**/*.ts",
-    "test/**/*.tsx",
     "scripts/**/*.ts",
     ".agents/skills/verify-weave/harness/**/*.ts",
     "vite.config.ts"

@@ -1,9 +1,7 @@
-import { projectFeed, type JellySpecies } from "../../src/client/habitat/model.ts";
+import { projectFeed, species, type JellySpecies } from "../../src/client/habitat/model.ts";
 import type { SessionFeed, SessionView } from "../../src/shared/session.ts";
 
 export const counts = [10, 50, 100, 250, 500, 1000];
-
-export const species: ReadonlyArray<JellySpecies> = ["moon", "fried-egg", "white-spotted"];
 
 const sessionID = (index: number): string => `ses_bench_${String(index).padStart(4, "0")}`;
 

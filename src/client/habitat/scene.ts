@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import * as THREE from "three/webgpu";
 
 import { createCloverTexture } from "./clover.ts";
@@ -5,7 +6,6 @@ import { createSpottedTexture } from "./species/index.ts";
 import { TANK } from "./constants.ts";
 import { CycleMeter } from "./cycle.ts";
 import type { CycleStats } from "./cycle.ts";
-import { detailFor } from "./geometry.ts";
 import { Kreisel } from "./kreisel.ts";
 import type { HabitatModel } from "./model.ts";
 import { HabitatRender } from "./render.ts";
@@ -19,33 +19,13 @@ const MAX_FRAME_SECONDS = 0.1;
 const MAX_ACCUMULATED_SECONDS = 0.25;
 const MAX_STEPS_PER_FRAME = 8;
 const MAX_PIXEL_RATIO = 1.5;
-const INITIAL_INSTANCE_CAPACITY = 64;
-const FRAME_TIME_SMOOTHING = 0.05;
-const INITIAL_FRAME_INTERVAL_MS = 16.7;
 const SPECIMEN_FRAME_SCALE = 1.5;
 const CAMERA = {
   fieldOfViewDegrees: 40,
   near: 0.1,
   far: 120,
   viewportFraction: 0.96,
-  minYawCosine: 0.6,
-  minPitchCosine: 0.85,
 };
-
-/**
- * Engine-side resource counts. These are active three.js resources, not a
- * measurement of driver or OS memory, and they do not prove the absence of a
- * GPU leak on their own.
- */
-export interface HabitatMemory {
-  readonly geometries: number;
-  readonly textures: number;
-  readonly programs: number;
-  readonly attributes: number;
-  readonly attributesSize: number;
-  readonly programsSize: number;
-  readonly total: number;
-}
 
 export interface HabitatStats {
   readonly backend: "webgpu";
@@ -55,63 +35,58 @@ export interface HabitatStats {
   readonly drawCalls: number;
   readonly triangles: number;
   readonly school: SchoolStats;
-  readonly frameMilliseconds: number;
   readonly cycle: CycleStats;
-  readonly memory: HabitatMemory;
+  readonly memory: THREE.Renderer["info"]["memory"];
 }
 
 export class HabitatScene {
   private readonly renderer: THREE.Renderer;
-  private readonly scene: THREE.Scene;
+  private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(
     CAMERA.fieldOfViewDegrees,
     1,
     CAMERA.near,
     CAMERA.far,
   );
-  private readonly kreisel: Kreisel;
-  private readonly water: Water;
+  private readonly kreisel = new Kreisel(this.scene);
+  private readonly water = new Water(this.kreisel);
   private readonly school: School;
   private readonly view: HabitatRender;
   private readonly cycle = new CycleMeter();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly canvas: HTMLCanvasElement;
-  private observer: ResizeObserver | undefined;
+  private readonly observer = new ResizeObserver(() => this.resize());
   private accumulator = 0;
   private last = 0;
-  private frameMilliseconds = INITIAL_FRAME_INTERVAL_MS;
   private anchor: ((point: { x: number; y: number } | undefined) => void) | undefined;
   private anchorKey: string | undefined;
   private stopped = true;
-  private yaw = 0;
-  private pitch = 0;
   private readonly projected = new THREE.Vector3();
   private specimenWindow: SpecimenWindow | undefined;
-  private specimenView: SpecimenView | undefined;
+  private readonly specimenView: SpecimenView;
   private aperture = new DOMRect();
   private canvasBounds = new DOMRect();
   private apertureObserver: ResizeObserver | undefined;
   private readonly onResize = (): void => this.resize();
 
-  private constructor(
-    canvas: HTMLCanvasElement,
-    renderer: THREE.Renderer,
-    scene: THREE.Scene,
-    kreisel: Kreisel,
-    water: Water,
-    school: School,
-  ) {
-    this.canvas = canvas;
+  private constructor(renderer: THREE.Renderer, model: HabitatModel) {
     this.renderer = renderer;
-    this.scene = scene;
-    this.kreisel = kreisel;
-    this.water = water;
-    this.school = school;
+    this.canvas = renderer.domElement;
+    this.school = new School({
+      scene: this.scene,
+      water: this.water,
+      count: model.creatures.length,
+      reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      clover: createCloverTexture(),
+      spotted: createSpottedTexture(),
+    });
+
     this.view = new HabitatRender(renderer, this.scene, this.camera);
+    this.specimenView = new SpecimenView(renderer, this.scene);
   }
 
-  static async create(canvas: HTMLCanvasElement, model: () => HabitatModel): Promise<HabitatScene> {
+  static createRenderer(canvas: HTMLCanvasElement): THREE.Renderer {
     const parameters: THREE.RendererParameters & { canvas: HTMLCanvasElement } = {
       canvas,
       antialias: true,
@@ -123,37 +98,36 @@ export class HabitatScene {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     renderer.setClearColor(0x000000, 0);
     renderer.toneMapping = THREE.NeutralToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    return renderer;
+  }
+
+  static acquire(renderer: THREE.Renderer, model: HabitatModel) {
+    return Effect.acquireRelease(
+      Effect.tryPromise(async (signal) => {
+        const scene = await HabitatScene.create(renderer, model);
+        // WebGPU initialization can finish after the scope closes.
+        if (signal.aborted) await scene.dispose();
+        return scene;
+      }),
+      (scene) => Effect.promise(() => scene.dispose()),
+      { interruptible: true },
+    );
+  }
+
+  static async create(renderer: THREE.Renderer, model: HabitatModel): Promise<HabitatScene> {
     await renderer.init();
-
-    const scene = new THREE.Scene();
-    const kreisel = new Kreisel(scene);
-    const water = new Water(kreisel);
-    water.setFlow("cw");
-    const school = new School({
-      scene,
-      water,
-      capacity: INITIAL_INSTANCE_CAPACITY,
-      detail: detailFor(0),
-      reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-      clover: createCloverTexture(),
-      spotted: createSpottedTexture(),
-    });
-
-    const habitat = new HabitatScene(canvas, renderer, scene, kreisel, water, school);
-    habitat.resize();
+    const habitat = new HabitatScene(renderer, model);
     try {
-      habitat.setModel(model());
-      school.syncInstances();
-      habitat.specimenView = new SpecimenView(renderer, scene);
+      habitat.resize();
+      habitat.setModel(model);
+      habitat.school.syncInstances();
       await habitat.specimenView.prepare(habitat.camera);
       habitat.view.render();
     } catch (error) {
       await habitat.dispose();
       throw error;
     }
-    habitat.observer = new ResizeObserver(habitat.onResize);
-    habitat.observer.observe(canvas);
+    habitat.observer.observe(habitat.canvas);
     window.addEventListener("resize", habitat.onResize);
     return habitat;
   }
@@ -170,7 +144,7 @@ export class HabitatScene {
     this.apertureObserver?.disconnect();
     this.specimenWindow = binding;
     if (binding === undefined) {
-      this.specimenView?.releaseTarget();
+      this.specimenView.releaseTarget();
       return;
     }
     this.apertureObserver = new ResizeObserver(() => this.measureAperture());
@@ -211,24 +185,14 @@ export class HabitatScene {
   }
 
   stats(): HabitatStats {
-    const memory = this.renderer.info.memory;
     return {
       backend: "webgpu",
       calls: this.renderer.info.render.calls,
       drawCalls: this.renderer.info.render.drawCalls,
       triangles: this.renderer.info.render.triangles,
       school: this.school.stats(),
-      frameMilliseconds: this.frameMilliseconds,
       cycle: this.cycle.stats(),
-      memory: {
-        geometries: memory.geometries,
-        textures: memory.textures,
-        programs: memory.programs,
-        attributes: memory.attributes,
-        attributesSize: memory.attributesSize,
-        programsSize: memory.programsSize,
-        total: memory.total,
-      },
+      memory: { ...this.renderer.info.memory },
     };
   }
 
@@ -249,15 +213,7 @@ export class HabitatScene {
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
     const fraction = CAMERA.viewportFraction;
     const outer = TANK.aperture;
-    let distance = TANK.halfDepth + outer / (fraction * tan * Math.min(1, aspect));
-    distance /= Math.max(CAMERA.minYawCosine, Math.cos(this.yaw));
-    distance /= Math.max(CAMERA.minPitchCosine, Math.cos(this.pitch));
-    this.camera.position.set(
-      distance * Math.sin(this.yaw),
-      distance * Math.sin(this.pitch),
-      distance * Math.cos(this.yaw) * Math.cos(this.pitch),
-    );
-    this.camera.lookAt(0, 0, 0);
+    this.camera.position.z = TANK.halfDepth + outer / (fraction * tan * Math.min(1, aspect));
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld(true);
   }
@@ -275,10 +231,9 @@ export class HabitatScene {
     void this.renderer.setAnimationLoop(null);
   }
 
-  private frame(now: number): void {
+  frame(now: number): void {
     const dt = Math.min(MAX_FRAME_SECONDS, (now - this.last) / 1000);
     this.last = now;
-    this.frameMilliseconds += (dt * 1000 - this.frameMilliseconds) * FRAME_TIME_SMOOTHING;
 
     this.accumulator = Math.min(this.accumulator + dt, MAX_ACCUMULATED_SECONDS);
     let steps = 0;
@@ -294,14 +249,14 @@ export class HabitatScene {
     this.renderer.info.reset();
     this.view.render();
     const specimenKey = this.updateSpecimen();
-    if (specimenKey !== undefined) this.specimenView?.render(this.school, specimenKey);
+    if (specimenKey !== undefined) this.specimenView.render(this.school, specimenKey);
     this.publishAnchor();
   }
 
   private updateSpecimen(): string | undefined {
     const binding = this.specimenWindow;
     const view = this.specimenView;
-    if (binding === undefined || view === undefined) return undefined;
+    if (binding === undefined) return undefined;
     const body = this.school.specimenOf(binding.key);
     const rect = this.canvasBounds;
     const aperture = this.aperture;
@@ -359,13 +314,10 @@ export class HabitatScene {
   private publishAnchor(): void {
     const key = this.anchorKey;
     const listener = this.anchor;
-    if (key === undefined) {
-      listener?.(undefined);
-      return;
-    }
+    if (key === undefined || listener === undefined) return;
     const body = this.school.specimenOf(key);
     if (body === undefined) {
-      listener?.(undefined);
+      listener(undefined);
       return;
     }
     const projected = this.projected.copy(body.position).project(this.camera);
@@ -375,11 +327,11 @@ export class HabitatScene {
       Math.abs(projected.x) > 1 ||
       Math.abs(projected.y) > 1
     ) {
-      listener?.(undefined);
+      listener(undefined);
       return;
     }
-    const rect = this.canvas.getBoundingClientRect();
-    listener?.({
+    const rect = this.canvasBounds;
+    listener({
       x: (projected.x * 0.5 + 0.5) * rect.width + rect.left,
       y: (0.5 - projected.y * 0.5) * rect.height + rect.top,
     });
@@ -387,10 +339,10 @@ export class HabitatScene {
 
   async dispose(): Promise<void> {
     this.stop();
-    this.observer?.disconnect();
+    this.observer.disconnect();
     window.removeEventListener("resize", this.onResize);
     this.setSpecimenWindow(undefined);
-    this.specimenView?.dispose();
+    this.specimenView.dispose();
     this.school.dispose();
     this.kreisel.dispose();
     this.view.dispose();

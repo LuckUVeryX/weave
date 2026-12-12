@@ -11,19 +11,15 @@ export interface JellyDetail {
   readonly armColumns: number;
 }
 
-const DETAIL_SESSION_LIMITS = { high: 40, medium: 120, low: 280 };
+const HIGH_DETAIL = { rows: 24, cols: 72, armStations: 12, armColumns: 13 };
+const MEDIUM_DETAIL = { rows: 18, cols: 52, armStations: 10, armColumns: 11 };
+const LOW_DETAIL = { rows: 14, cols: 40, armStations: 8, armColumns: 9 };
 const CROWDED_DETAIL = { rows: 11, cols: 32, armStations: 6, armColumns: 7 };
 
 export const detailFor = (count: number): JellyDetail => {
-  if (count <= DETAIL_SESSION_LIMITS.high) {
-    return { rows: 24, cols: 72, armStations: 12, armColumns: 13 };
-  }
-  if (count <= DETAIL_SESSION_LIMITS.medium) {
-    return { rows: 18, cols: 52, armStations: 10, armColumns: 11 };
-  }
-  if (count <= DETAIL_SESSION_LIMITS.low) {
-    return { rows: 14, cols: 40, armStations: 8, armColumns: 9 };
-  }
+  if (count <= 40) return HIGH_DETAIL;
+  if (count <= 120) return MEDIUM_DETAIL;
+  if (count <= 280) return LOW_DETAIL;
   return CROWDED_DETAIL;
 };
 
