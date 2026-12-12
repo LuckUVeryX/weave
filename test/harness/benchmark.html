@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Weave habitat benchmark</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+
+      body {
+        margin: 16px;
+        background: #101820;
+        color: #edf5fa;
+        font:
+          15px/1.4 system-ui,
+          sans-serif;
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        font-size: 22px;
+      }
+
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 16px;
+      }
+
+      a {
+        color: #a8e4ff;
+      }
+
+      #stage {
+        position: relative;
+        width: min(960px, 100%);
+        height: 640px;
+        background: #060e18;
+      }
+
+      #stage canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      #aperture {
+        position: absolute;
+        top: 3%;
+        right: 3%;
+        width: 42%;
+        height: 61%;
+        border: 1px solid #a8e4ff;
+        pointer-events: none;
+      }
+
+      #aperture[data-visible="false"] {
+        visibility: hidden;
+      }
+
+      #results {
+        white-space: pre-wrap;
+        margin-bottom: 0;
+      }
+
+      body.fullscreen {
+        margin: 0;
+        overflow: hidden;
+      }
+
+      .fullscreen > :not(#stage) {
+        display: none;
+      }
+
+      .fullscreen #stage {
+        width: 100vw;
+        height: 100vh;
+      }
+
+      .fullscreen #aperture {
+        box-sizing: border-box;
+        top: 80px;
+        right: 20px;
+        width: 320px;
+        height: 280px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Weave habitat benchmark</h1>
+    <nav aria-label="Benchmark modes">
+      <a href="benchmark.html">Run all counts</a>
+      <a href="?count=100&amp;warmupMs=1000&amp;sampleMs=2000">Quick run: 100</a>
+      <a href="?inspect=moon">Inspect moon</a>
+      <a href="?inspect=fried-egg">Inspect fried egg</a>
+      <a href="?inspect=white-spotted">Inspect white spotted</a>
+    </nav>
+    <p id="status" role="status">Loading benchmark…</p>
+    <div id="stage">
+      <div id="aperture" hidden></div>
+    </div>
+    <pre id="results" data-state="running"></pre>
+    <script type="module" src="./benchmark.ts"></script>
+  </body>
+</html>
