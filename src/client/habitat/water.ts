@@ -29,7 +29,6 @@ const EDDY = {
 };
 const RADIAL_BREATH = {
   speed: 0.008,
-  lobes: 2,
   radiansPerSecond: 0.07,
   depthRadiansPerUnit: 0.35,
   coreFraction: 0.4,
@@ -137,10 +136,12 @@ export class Water {
   }
 
   private sample(x: number, y: number, z: number): void {
-    const r = Math.hypot(x, y);
+    const r = Math.sqrt(x * x + y * y);
     const inv = r > 1e-5 ? 1 / r : 0;
-    const tx = -y * inv;
-    const ty = x * inv;
+    const rx = x * inv;
+    const ry = y * inv;
+    const tx = -ry;
+    const ty = rx;
     const rr = r / this.radius;
 
     const profile =
@@ -165,18 +166,18 @@ export class Water {
     vx += amp * sx * cy * EDDY.yRadiansPerUnit * cz;
     vy += -amp * cx * EDDY.xRadiansPerUnit * sy * cz;
 
-    const angle = Math.atan2(y, x);
+    const phase =
+      z * RADIAL_BREATH.depthRadiansPerUnit - this.time * RADIAL_BREATH.radiansPerSecond;
+    const sin2Theta = 2 * rx * ry;
+    const cos2Theta = rx * rx - ry * ry;
+    const twoLobeWave = sin2Theta * Math.cos(phase) + cos2Theta * Math.sin(phase);
     const breathScale =
       RADIAL_BREATH.speed *
       this.flowScale *
-      Math.sin(
-        RADIAL_BREATH.lobes * angle -
-          this.time * RADIAL_BREATH.radiansPerSecond +
-          z * RADIAL_BREATH.depthRadiansPerUnit,
-      ) *
+      twoLobeWave *
       (RADIAL_BREATH.coreFraction + RADIAL_BREATH.rimFraction * rr);
-    vx += x * inv * breathScale;
-    vy += y * inv * breathScale;
+    vx += rx * breathScale;
+    vy += ry * breathScale;
 
     let vz =
       DEPTH_DRIFT.speed *
@@ -188,9 +189,9 @@ export class Water {
       ) *
       (1 - DEPTH_DRIFT.rimSlowdown * smoothstep(DEPTH_DRIFT.rimStartRadiusFraction, 1, rr));
 
-    const wall = this.kreisel.wallAt(x, y, z, 0, 0, this.probe);
     let damp = 1;
-    if (wall.signed < FLOW.wallMargin) {
+    if (this.radius - r < FLOW.wallMargin || this.halfDepth - Math.abs(z) < FLOW.wallMargin) {
+      const wall = this.kreisel.wallAt(x, y, z, 0, 0, this.probe);
       const k = 1 - smoothstep(0, FLOW.wallMargin, Math.max(0, wall.signed));
       const outward = vx * wall.nx + vy * wall.ny + vz * wall.nz;
       if (outward > 0) {

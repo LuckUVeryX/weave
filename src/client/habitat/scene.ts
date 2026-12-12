@@ -321,9 +321,10 @@ export class HabitatScene {
         const depth = -this.projected
           .copy(body.position)
           .applyMatrix4(this.camera.matrixWorldInverse).z;
-        const cropHeight =
+        const frameSize =
           (body.size * SPECIMEN_FRAME_SCALE) /
           (2 * depth * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+        const cropHeight = frameSize * Math.max(1, aperture.height / aperture.width);
         const cropWidth = (cropHeight * aperture.width) / aperture.height / this.camera.aspect;
         view.destination.value.set(
           (aperture.left - rect.left) / rect.width,

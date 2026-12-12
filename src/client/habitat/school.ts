@@ -1,7 +1,7 @@
 import * as THREE from "three/webgpu";
 
 import { beat } from "./bell.ts";
-import { BEAT_SECONDS, SPECIMEN_LAYER, TANK, TAU } from "./constants.ts";
+import { BEAT_SECONDS, TANK, TAU } from "./constants.ts";
 import {
   EXTENT,
   PHASE_BUCKETS,
@@ -19,6 +19,7 @@ import { diffModel, scaleFactor } from "./model.ts";
 import type { CreatureModel, HabitatModel, JellySpecies } from "./model.ts";
 import { CELL_COUNT, assetFor, createSpeciesAssets } from "./species/index.ts";
 import type { SpeciesAssets } from "./species/index.ts";
+import { SpecimenBatch } from "./specimen.ts";
 import type { Water } from "./water.ts";
 import type { SessionView } from "../../shared/session.ts";
 const ARRIVE_SECONDS = 2.4;
@@ -141,9 +142,9 @@ export class School {
   private readonly probe = { signed: 0, nx: 0, ny: 0, nz: 0 };
   private readonly bodies = new Map<string, Body>();
   private readonly phase: PhaseSlot = { bucket: 0, influence: 0 };
+  private readonly order = Array.from({ length: CELL_COUNT }, (): Array<Body> => []);
+  private readonly specimenBatches = new Map<number, SpecimenBatch>();
   private buckets: Array<InstanceAttributes>;
-  private order: Array<Array<Body | undefined>>;
-  private matrices: Array<Array<Float32Array>>;
   private morphData: Array<Float32Array>;
   private morphTextures: Array<THREE.DataTexture>;
   private partMeshes: Array<Array<THREE.InstancedMesh>>;
@@ -160,7 +161,6 @@ export class School {
   private first = true;
   private stale = true;
   private selectedKey: string | undefined;
-  private selectedBucket = -1;
 
   setSelection(key: string | undefined): void {
     this.selectedKey = key;
@@ -191,8 +191,6 @@ export class School {
     this.capacity = capacity;
     this.slots = capacity + 1;
     this.buckets = Array.from({ length: CELL_COUNT }, () => createInstanceAttributes(this.slots));
-    this.order = this.makeOrder(this.slots);
-    this.matrices = [];
     this.morphData = [];
     this.morphTextures = [];
     this.partMeshes = [];
@@ -206,16 +204,9 @@ export class School {
     this.build(detail);
   }
 
-  private makeOrder(slots: number): Array<Array<Body | undefined>> {
-    return Array.from({ length: CELL_COUNT }, () =>
-      Array.from<Body | undefined>({ length: slots }),
-    );
-  }
-
   private build(detail: JellyDetail): void {
     this.partMeshes = Array.from({ length: CELL_COUNT }, () => []);
     this.partAttributes = Array.from({ length: CELL_COUNT }, () => []);
-    this.matrices = Array.from({ length: CELL_COUNT }, () => []);
 
     for (let bucket = 0; bucket < PHASE_BUCKETS; bucket += 1) {
       const instances = this.buckets[bucket]!;
@@ -244,7 +235,6 @@ export class School {
         bucket,
         parts.map(([geometry]) => geometry),
       );
-      this.matrices[bucket] = parts.map(() => new Float32Array(this.slots * 16));
     }
 
     for (const asset of this.assets.list) {
@@ -260,7 +250,6 @@ export class School {
         asset.bucket,
         asset.parts.map((part) => part.geometry),
       );
-      this.matrices[asset.bucket] = asset.parts.map(() => new Float32Array(this.slots * 16));
     }
 
     for (let bucket = 0; bucket < PHASE_BUCKETS; bucket += 1) {
@@ -304,6 +293,9 @@ export class School {
   }
 
   private teardownGeometry(): void {
+    for (const batch of this.specimenBatches.values()) batch.dispose();
+    this.specimenBatches.clear();
+    for (const bucket of this.order) bucket.length = 0;
     for (const phase of this.phaseGeometry) disposePhase(phase);
     this.phaseGeometry = [];
     for (let bucket = PHASE_BUCKETS; bucket < CELL_COUNT; bucket += 1) {
@@ -319,7 +311,6 @@ export class School {
     for (const texture of this.morphTextures) texture.dispose();
     this.morphTextures = [];
     this.morphData = [];
-    this.matrices = [];
     this.partMeshes = [];
     this.partAttributes = [];
   }
@@ -331,8 +322,6 @@ export class School {
     this.slots = capacity + 1;
     this.detail = detail;
     this.buckets = Array.from({ length: CELL_COUNT }, () => createInstanceAttributes(this.slots));
-    this.order = this.makeOrder(this.slots);
-    this.selectedBucket = -1;
     this.build(detail);
   }
 
@@ -340,11 +329,11 @@ export class School {
     const previous = new Map<string, CreatureModel>();
     for (const [key, body] of this.bodies) previous.set(key, body.model);
 
-    const needed = Math.max(1, model.creatures.length);
+    const diff = diffModel(previous, model);
+    const needed = Math.max(1, this.bodies.size + diff.added.length);
     const capacity = Math.max(MIN_INSTANCE_CAPACITY, 2 ** Math.ceil(Math.log2(needed)));
     this.resize(capacity, detailFor(model.creatures.length));
 
-    const diff = diffModel(previous, model);
     const first = this.first;
     this.first = false;
 
@@ -638,7 +627,6 @@ export class School {
     const selected = this.selectedKey === undefined ? undefined : this.bodies.get(this.selectedKey);
     const parentKey = selected?.present === true ? selected.model.parentKey : undefined;
     this.counts.fill(0);
-    for (const bucket of this.order) bucket.fill(undefined);
 
     for (const body of this.bodies.values()) {
       const asset = assetFor(this.assets, body.model.species);
@@ -652,9 +640,7 @@ export class School {
         bucket = asset.bucket;
       }
       body.bucket = bucket;
-      body.slot = -1;
       const slot = this.counts[bucket]!;
-      if (slot >= this.capacity) continue;
       this.counts[bucket] = slot + 1;
       body.slot = slot;
       this.order[bucket]![slot] = body;
@@ -671,15 +657,15 @@ export class School {
       scratchScale.setScalar(body.size * grow * (1 + work));
       scratchMatrix.compose(body.position, body.quaternion, scratchScale);
 
-      const matrices = this.matrices[bucket]!;
+      const meshes = this.partMeshes[bucket]!;
       if (asset === undefined) {
-        for (const target of matrices) scratchMatrix.toArray(target, slot * 16);
+        for (const mesh of meshes) mesh.setMatrixAt(slot, scratchMatrix);
         this.morphData[bucket]![slot * 2 + 1] = influence;
       } else {
         asset.pose(body.turns * BEAT_SECONDS, this.pose);
-        for (let part = 0; part < matrices.length; part += 1) {
+        for (let part = 0; part < meshes.length; part += 1) {
           this.partMatrix.multiplyMatrices(scratchMatrix, this.pose[part]!);
-          this.partMatrix.toArray(matrices[part]!, slot * 16);
+          meshes[part]!.setMatrixAt(slot, this.partMatrix);
         }
       }
 
@@ -703,6 +689,8 @@ export class School {
 
     for (let bucket = 0; bucket < CELL_COUNT; bucket += 1) {
       const count = this.counts[bucket]!;
+      this.order[bucket]!.length = count;
+      const meshes = this.partMeshes[bucket]!;
       const morphs = bucket < PHASE_BUCKETS;
       // three's InstancedMesh morph path reads per-instance influence only when
       // count > 1 (nodes/accessors/Morph.js), so a lone morph body gets a
@@ -710,7 +698,7 @@ export class School {
       const renderCount = morphs && count === 1 ? 2 : count;
       this.renderCounts[bucket] = renderCount;
       if (morphs && count === 1) {
-        for (const matrix of this.matrices[bucket]!) matrix.set(ZERO_MATRIX, 16);
+        for (const mesh of meshes) mesh.instanceMatrix.array.set(ZERO_MATRIX, 16);
         const data = this.morphData[bucket]!;
         data[2] = 1;
         data[3] = 0;
@@ -721,7 +709,6 @@ export class School {
         instances.emphasis[1] = 0;
       }
 
-      const used = renderCount * 16;
       const attributes = this.partAttributes[bucket]!;
       for (const attribute of attributes) {
         attribute.clearUpdateRanges();
@@ -730,13 +717,7 @@ export class School {
           attribute.needsUpdate = true;
         }
       }
-      const matrices = this.matrices[bucket]!;
-      const meshes = this.partMeshes[bucket]!;
-      for (let part = 0; part < meshes.length; part += 1) {
-        const mesh = meshes[part]!;
-        const matrix = matrices[part]!;
-        const array = mesh.instanceMatrix.array as Float32Array;
-        for (let index = 0; index < used; index += 1) array[index] = matrix[index]!;
+      for (const mesh of meshes) {
         mesh.count = renderCount;
         mesh.visible = renderCount > 0;
         mesh.boundingSphere = null;
@@ -744,49 +725,22 @@ export class School {
       }
       if (morphs && renderCount > 0) this.morphTextures[bucket]!.needsUpdate = true;
     }
-
-    const selectedBucket =
-      selected !== undefined && selected.present && selected.slot >= 0 ? selected.bucket : -1;
-    if (selectedBucket !== this.selectedBucket) {
-      if (this.selectedBucket >= 0) {
-        for (const mesh of this.partMeshes[this.selectedBucket]!) {
-          mesh.layers.disable(SPECIMEN_LAYER);
-        }
-      }
-      if (selectedBucket >= 0) {
-        for (const mesh of this.partMeshes[selectedBucket]!) mesh.layers.enable(SPECIMEN_LAYER);
-      }
-      this.selectedBucket = selectedBucket;
-    }
   }
 
   isolate(key: string, draw: () => void): boolean {
     const body = this.bodies.get(key);
-    if (body === undefined || body.slot < 0) return false;
-    const bucket = body.bucket;
-    const slot = body.slot;
-    const used = this.renderCounts[bucket]!;
-    const meshes = this.partMeshes[bucket]!;
-    const matrices = this.matrices[bucket]!;
-    try {
-      for (const mesh of meshes) {
-        const array = mesh.instanceMatrix.array as Float32Array;
-        for (let index = 0; index < used; index += 1) {
-          if (index !== slot) array.set(ZERO_MATRIX, index * 16);
-        }
-        markMatrixRange(mesh, used);
-      }
-      draw();
-    } finally {
-      const length = used * 16;
-      for (let part = 0; part < meshes.length; part += 1) {
-        const mesh = meshes[part]!;
-        const matrix = matrices[part]!;
-        const array = mesh.instanceMatrix.array as Float32Array;
-        for (let index = 0; index < length; index += 1) array[index] = matrix[index]!;
-        markMatrixRange(mesh, used);
-      }
+    if (body === undefined || this.order[body.bucket]![body.slot] !== body) return false;
+    const { bucket, slot } = body;
+    let batch = this.specimenBatches.get(bucket);
+    if (batch === undefined) {
+      batch = new SpecimenBatch(this.scene, {
+        meshes: this.partMeshes[bucket]!,
+        instances: this.buckets[bucket]!,
+        morph: this.morphData[bucket],
+      });
+      this.specimenBatches.set(bucket, batch);
     }
+    batch.render(slot, draw);
     return true;
   }
 
