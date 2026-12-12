@@ -55,10 +55,9 @@ class InvalidSources extends Schema.TaggedError<
 const sourcesConfig = Effect.gen(function* () {
   const configured = yield* Config.option(Config.Redacted("WEAVE_OPENCODE_SOURCES"));
   if (Option.isSome(configured)) {
-    const decoded = yield* Effect.try((): unknown =>
-      JSON.parse(Redacted.value(configured.value)),
+    return yield* Schema.decodeEffect(Schema.fromJsonString(sourceConfig))(
+      Redacted.value(configured.value),
     ).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(sourceConfig)),
       Effect.mapError(
         () =>
           new InvalidSources({
@@ -67,7 +66,6 @@ const sourcesConfig = Effect.gen(function* () {
           }),
       ),
     );
-    return decoded;
   }
 
   const url = yield* Config.schema(httpURL, "WEAVE_OPENCODE_URL");
@@ -115,27 +113,25 @@ const summarize = (session: Session.Info): Effect.Effect<SessionSummary, Request
   );
 
 const readSessions = Effect.fn("OpenCodeSessions.readSessions")(function* (client: OpenCodeClient) {
-  const sessions: Array<SessionSummary> = [];
-  let cursor: Session.ListCursor | undefined;
-
-  while (true) {
-    const page = yield* client.session
+  return yield* Stream.paginate(undefined, (cursor: Session.ListCursor | undefined) =>
+    client.session
       .list({
         archived: false,
         limit: pageSize,
         order: "desc",
         ...(cursor === undefined ? {} : { cursor }),
       })
-      .pipe(Effect.mapError(() => new RequestFailed()));
-
-    for (const session of page.data) sessions.push(yield* summarize(session));
-
-    const next = page.cursor.next;
-    if (page.data.length === 0 || next === undefined) break;
-    cursor = next;
-  }
-
-  return sessions;
+      .pipe(
+        Effect.mapError(() => new RequestFailed()),
+        Effect.map(
+          ({ data, cursor }) =>
+            [
+              data,
+              data.length === 0 ? Option.none() : Option.fromUndefinedOr(cursor.next),
+            ] as const,
+        ),
+      ),
+  ).pipe(Stream.mapEffect(summarize), Stream.runCollect);
 });
 
 const readActiveIDs = Effect.fn("OpenCodeSessions.readActiveIDs")(function* (
