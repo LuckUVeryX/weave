@@ -15,37 +15,33 @@ export interface Bell {
 }
 
 const MOON_PROFILE = [
-  [0.0, 0.76],
-  [0.18, 0.752],
-  [0.38, 0.716],
-  [0.56, 0.648],
-  [0.72, 0.556],
-  [0.86, 0.437],
-  [0.96, 0.303],
-  [1.02, 0.178],
-  [1.045, 0.055],
-  [1.04, -0.015],
-  [1.02, -0.075],
-  [0.98, -0.125],
-  [0.93, -0.155],
+  [0, 0.36],
+  [0.18, 0.356],
+  [0.38, 0.34],
+  [0.58, 0.304],
+  [0.74, 0.253],
+  [0.88, 0.185],
+  [0.98, 0.104],
+  [1.023, 0.045],
+  [1.028, -0.006],
+  [1.017, -0.065],
+  [0.989, -0.144],
 ] as const;
 
 const MOON_RADIUS = Math.max(...MOON_PROFILE.map(([radius]) => radius));
 export const BELL_SCALE = 0.6 / MOON_RADIUS;
-export const BELL_TOP = MOON_PROFILE[0]![1] * BELL_SCALE;
-export const BELL_RIM = MOON_PROFILE[MOON_PROFILE.length - 1]![1] * BELL_SCALE;
-export const BELL_FRINGE_START = 0.075 * BELL_SCALE;
-export const BELL_FRINGE_END = -BELL_RIM;
-const BELL_TEXTURE_SPAN = 1.56 * BELL_SCALE;
+const RIM_HEIGHT = -0.006 * BELL_SCALE;
+const FRINGE_END = MOON_PROFILE[MOON_PROFILE.length - 1]![1] * BELL_SCALE;
+export const FRINGE_UV_START = 0.444;
+export const FRINGE_UV_END = 0.49;
 
 const WARP = {
-  waves: 3,
+  waves: 5,
   radial: 0.012,
-  vertical: 0.02 * BELL_SCALE,
+  vertical: 0.026 * BELL_SCALE,
   phase: 0.4,
-  from: 0.72,
+  from: 0.52,
 };
-const PULSE = { width: 0.02, height: 0.034 };
 
 const profileLength = (() => {
   let length = 0;
@@ -155,28 +151,34 @@ const updateNormals = (bell: Bell): void => {
 export const updateBell = (bell: Bell, turns: number): void => {
   const { rows, cols } = bell.detail;
   const { positions, uvs } = bell;
+  const contraction = beat(turns);
   const wave = Math.sin(turns * TAU);
-  const width = 1 + wave * PULSE.width;
-  const height = 1 - wave * PULSE.height;
   for (let row = 0; row < rows; row += 1) {
-    const v = rows === 1 ? 0 : row / (rows - 1);
+    const v = row / (rows - 1);
     const strength = smoothstep(WARP.from, 1, v);
     const radius = bell.profileRadius[row]!;
     const y = bell.profileHeight[row]!;
+    const texRadius =
+      y < RIM_HEIGHT
+        ? FRINGE_UV_START +
+          ((RIM_HEIGHT - y) / (RIM_HEIGHT - FRINGE_END)) * (FRINGE_UV_END - FRINGE_UV_START)
+        : (radius / 0.6) * FRINGE_UV_START;
+    const width = 1 - contraction * (0.028 + 0.062 * strength);
+    const lift = contraction * (0.027 - strength * 0.073);
     for (let column = 0; column < cols; column += 1) {
       const angle = (column / cols) * TAU;
-      const waveOffset = Math.cos(angle * WARP.waves + WARP.phase);
+      const phase = angle * WARP.waves + WARP.phase + wave * 0.25;
+      const waveOffset = Math.cos(phase);
       const scale = 1 + waveOffset * WARP.radial * strength;
-      const x = Math.sin(angle) * radius * scale * width;
-      const z = Math.cos(angle) * radius * scale * width;
-      const lift = y + Math.cos(angle * WARP.waves + WARP.phase + 0.8) * WARP.vertical * strength;
+      const x = Math.sin(angle);
+      const z = Math.cos(angle);
       const at = (row * cols + column) * 3;
-      positions[at] = x;
-      positions[at + 1] = lift * height;
-      positions[at + 2] = z;
+      positions[at] = x * radius * scale * width;
+      positions[at + 1] = y + lift + Math.cos(phase + 0.8) * WARP.vertical * strength;
+      positions[at + 2] = z * radius * scale * width;
       const uvAt = (row * cols + column) * 2;
-      uvs[uvAt] = 0.5 + x / BELL_TEXTURE_SPAN;
-      uvs[uvAt + 1] = 0.5 - z / BELL_TEXTURE_SPAN;
+      uvs[uvAt] = 0.5 + x * texRadius;
+      uvs[uvAt + 1] = 0.5 - z * texRadius;
     }
   }
   updateNormals(bell);

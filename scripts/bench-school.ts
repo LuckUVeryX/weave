@@ -44,7 +44,6 @@ const benchmark = (size: number) => {
   const kreisel = new Kreisel(scene);
   const water = new Water(kreisel);
   water.setFlow("cw");
-  // Texture pixels are only needed by the renderer.
   const school = new School({
     scene,
     water,
@@ -68,9 +67,9 @@ const benchmark = (size: number) => {
     for (const { species } of model.creatures) submissions[species].creatures += 1;
 
     const meshes = scene.children.filter((object) => object instanceof THREE.InstancedMesh);
-    // Moon bodies move between phase buckets, so their morph meshes share a group.
-    const meshGroup = (mesh: THREE.InstancedMesh) => (mesh.morphTexture === null ? mesh : "morph");
-    const speciesByGroup = new Map<ReturnType<typeof meshGroup>, JellySpecies>();
+    const speciesLookupKey = (mesh: THREE.InstancedMesh) =>
+      mesh.morphTexture === null ? mesh : "moon";
+    const speciesByKey = new Map<ReturnType<typeof speciesLookupKey>, JellySpecies>();
     for (const species of ["moon", "fried-egg", "white-spotted"] as const) {
       const creature = model.creatures.find((creature) => creature.species === species);
       assert(creature, `Missing ${species} in roster`);
@@ -79,13 +78,13 @@ const benchmark = (size: number) => {
       for (const mesh of meshes) {
         const emphasis = mesh.geometry.getAttribute("emphasis");
         if (!emphasis.array.subarray(0, mesh.count).includes(1)) continue;
-        const group = meshGroup(mesh);
-        const previous = speciesByGroup.get(group);
+        const key = speciesLookupKey(mesh);
+        const previous = speciesByKey.get(key);
         assert(
           previous === undefined || previous === species,
           `Mesh shared by species: ${species}`,
         );
-        speciesByGroup.set(group, species);
+        speciesByKey.set(key, species);
       }
     }
     school.setSelection(undefined);
@@ -134,7 +133,7 @@ const benchmark = (size: number) => {
     for (const { key, position } of before) {
       const body = after.get(key);
       assert(body?.present && instanceKeys.has(key), `Missing ${key}`);
-      assert(body.presence >= 0.98, `Incomplete arrival for ${key}`);
+      assert.equal(body.presence, 1, `Incomplete arrival for ${key}`);
       const { x, y, z } = body.position;
       assert([x, y, z].every(Number.isFinite), `Non-finite position for ${key}`);
       assert(x !== position.x || y !== position.y || z !== position.z, `No motion for ${key}`);
@@ -143,7 +142,7 @@ const benchmark = (size: number) => {
     for (const [index, mesh] of meshes.entries()) {
       assert.equal(mesh.visible, mesh.count > 0, `Mesh ${index} visibility disagrees with count`);
       if (!mesh.visible) continue;
-      const species = speciesByGroup.get(meshGroup(mesh));
+      const species = speciesByKey.get(speciesLookupKey(mesh));
       assert(species, `No species for mesh ${index}`);
       const submission = submissions[species];
       if (species !== "moon") assert.equal(mesh.count, submission.creatures, species);

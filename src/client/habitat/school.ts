@@ -510,12 +510,10 @@ export class School {
         continue;
       }
 
-      const target = body.present ? 1 : 0;
       const delta = body.presenceRate * dt;
-      body.presence =
-        target > body.presence
-          ? Math.min(1, body.presence + delta)
-          : Math.max(0, body.presence - delta);
+      body.presence = body.present
+        ? Math.min(1, body.presence + delta)
+        : Math.max(0, body.presence - delta);
       body.size += (body.sizeTarget - body.size) * (1 - Math.exp(-dt / RESPONSE_SECONDS.size));
       body.energy +=
         ((body.model.session.status === "running" ? 1 : 0) - body.energy) *

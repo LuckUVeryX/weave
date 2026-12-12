@@ -51,7 +51,7 @@ const parts = (scene: THREE.Scene): Array<THREE.InstancedMesh> =>
     (child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh,
   );
 
-const BUCKET_PARTS = [2, 2, 2, 2, 2, 2, 2, 2, 3, 10] as const;
+const BUCKET_PARTS = [2, 2, 2, 2, 2, 2, 2, 2, 2, 3] as const;
 
 const bucketStart = (bucket: number): number =>
   BUCKET_PARTS.slice(0, bucket).reduce((total, count) => total + count, 0);
@@ -100,7 +100,7 @@ const specimenParts = (scene: THREE.Scene): Array<THREE.InstancedMesh> =>
 
 describe("school phase morph", () => {
   test("a full influence lands exactly on the next bucket geometry", () => {
-    const detail = detailFor(1000);
+    const detail = detailFor(121);
     const instances = createInstanceAttributes(1);
     const first = createPhaseGeometry(detail, 0, instances);
     const second = createPhaseGeometry(detail, 1 / 8, instances);
@@ -108,16 +108,16 @@ describe("school phase morph", () => {
 
     for (const name of ["bell", "arms"] as const) {
       const geometry = first[name];
-      const base = geometry.getAttribute("position");
-      const target = second[name].getAttribute("position");
-      const delta = geometry.morphAttributes.position?.[0];
       expect(geometry.morphTargetsRelative).toBe(true);
-      expect(delta).toBeDefined();
-      const from = base.array;
-      const to = target.array;
-      const morph = delta!.array;
-      for (let index = 0; index < from.length; index += 1) {
-        expect(from[index]! + morph[index]!).toBeCloseTo(to[index]!, 5);
+      for (const attribute of ["position", "normal"] as const) {
+        const from = geometry.getAttribute(attribute).array;
+        const to = second[name].getAttribute(attribute).array;
+        const delta = geometry.morphAttributes[attribute]?.[0];
+        expect(delta).toBeDefined();
+        const morph = delta!.array;
+        for (let index = 0; index < from.length; index += 1) {
+          expect(from[index]! + morph[index]!).toBeCloseTo(to[index]!, 5);
+        }
       }
     }
 
@@ -178,7 +178,7 @@ describe("school instance lifecycle", () => {
     school.syncInstances();
     expect(school.stats().buckets).toEqual(Array.from({ length: 10 }, () => 0));
     expect(school.stats().renderCounts).toEqual(Array.from({ length: 10 }, () => 0));
-    expect(parts(scene)).toHaveLength(29);
+    expect(parts(scene)).toHaveLength(21);
 
     school.applyModel(projectFeed(feed([session("one")])));
     school.syncInstances();
@@ -396,11 +396,11 @@ describe("school species buckets", () => {
     school.syncInstances();
 
     const stats = school.stats();
-    expect(stats.meshes).toBe(29);
+    expect(stats.meshes).toBe(21);
     expect(stats.buckets.reduce((total, count) => total + count, 0)).toBe(6);
     expect(stats.buckets[8]).toBe(2);
     expect(stats.buckets[9]).toBe(2);
-    expect(parts(scene)).toHaveLength(29);
+    expect(parts(scene)).toHaveLength(21);
 
     const friedKeys = Array.from({ length: 2 }, (_, slot) => school.keyAt(8, slot));
     const whiteKeys = Array.from({ length: 2 }, (_, slot) => school.keyAt(9, slot));
@@ -548,6 +548,28 @@ describe("school species buckets", () => {
     school.dispose();
   });
 
+  test("a settled body stays fully visible and can return mid-departure", () => {
+    const { school } = schoolWith();
+    const model = projectFeed(feed([session("returning")]));
+    const presence = () => school.snapshotBodies()[0]?.presence;
+    school.applyModel(model);
+    school.advance(1);
+    expect(presence()).toBe(1);
+    school.advance(1 / 60);
+    expect(presence()).toBe(1);
+
+    school.applyModel(projectFeed(feed([])));
+    school.advance(1 / 60);
+    const fading = presence();
+    expect(fading).toBeGreaterThan(0);
+    expect(fading).toBeLessThan(1);
+    school.applyModel(model);
+    expect(presence()).toBe(fading);
+    school.advance(1 / 60);
+    expect(presence()).toBe(1);
+    school.dispose();
+  });
+
   test("replacement submits arrivals and fading departures in the same species bucket", () => {
     const { school, scene } = schoolWith();
     const cohort = (prefix: string): SessionFeed => [
@@ -632,7 +654,7 @@ describe("school species buckets", () => {
     const many = Array.from({ length: 200 }, (_, index) => session(`many-${index}`));
     school.applyModel(projectFeed(feed(many)));
     school.syncInstances();
-    expect(school.stats().meshes).toBe(29);
+    expect(school.stats().meshes).toBe(21);
     expect(counts.get(firstAttribute)).toBe(1);
     expect(counts.get(geometry)).toBe(0);
     expect(counts.get(material)).toBe(0);
