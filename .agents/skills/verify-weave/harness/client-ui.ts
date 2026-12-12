@@ -1521,7 +1521,7 @@ const main = async (): Promise<number> => {
       "long-context-fits",
       await evaluate(
         cdp,
-        `document.querySelector('dialog').getBoundingClientRect().width===340 && document.documentElement.scrollWidth===innerWidth && document.querySelector('.folder-tooltip').textContent==='/Users/mira/Code/a-project-with-a-long-directory-name/another-long-component/weave'`,
+        `document.querySelector('dialog').getBoundingClientRect().width===340 && document.documentElement.scrollWidth===innerWidth && document.querySelector('.folder-tooltip').textContent==='/work/a-project-with-a-long-directory-name/another-long-component/weave'`,
       ),
       "a long real title and path do not change the card width or overflow the viewport",
     );
@@ -1893,7 +1893,7 @@ const main = async (): Promise<number> => {
       "typed-session-context",
       context.title === "Trace slow card auth" &&
         context.folder === "payments" &&
-        context.path === "/Users/mira/Code/payments" &&
+        context.path === "/work/payments" &&
         context.pathHidden &&
         context.status === "Running" &&
         context.family === null &&
@@ -2097,7 +2097,7 @@ const main = async (): Promise<number> => {
     );
     const copied = await evaluate(cdp, `navigator.clipboard.readText()`);
     const updated = await evaluate(cdp, `document.querySelector('.context-time time').dateTime`);
-    const expected = `Title: Trace slow card auth\nSession ID: ses_payments_trace\nSource ID: local\nDirectory: /Users/mira/Code/payments\nParent ID: ses_payments\nStatus: Running\nUpdated: ${updated}`;
+    const expected = `Title: Trace slow card auth\nSession ID: ses_payments_trace\nSource ID: local\nDirectory: /work/payments\nParent ID: ses_payments\nStatus: Running\nUpdated: ${updated}`;
     assert(
       "drawer",
       "native-title-copies-context",
@@ -3700,7 +3700,7 @@ const main = async (): Promise<number> => {
         "six-bodies-three-sources",
         mixed !== undefined &&
           mixed.school.meshes === 29 &&
-          JSON.stringify(ordered) === JSON.stringify(["iu", "local", "mj"]) &&
+          JSON.stringify(ordered) === JSON.stringify(["east", "local", "west"]) &&
           ordered.every((source) => perSource[source] === 2),
         "the mixed school renders two sessions from each ordered source on 29 instanced meshes",
         JSON.stringify({ school: mixed?.school, perSource }),
@@ -3752,9 +3752,9 @@ const main = async (): Promise<number> => {
         "species-buckets",
         mapping.buckets[8] === 2 &&
           mapping.buckets[9] === 2 &&
-          String(mapping.fried).startsWith("iu:") &&
-          String(mapping.white).startsWith("mj:"),
-        "the iu source occupies the fried-egg bucket and the mj source the white-spotted bucket",
+          String(mapping.fried).startsWith("east:") &&
+          String(mapping.white).startsWith("west:"),
+        "the east source occupies the fried-egg bucket and the west source the white-spotted bucket",
         JSON.stringify(mapping),
       );
       assert(
@@ -3776,8 +3776,8 @@ const main = async (): Promise<number> => {
       await screenshot(cdp, "overlap-restored-school");
       const specimens = [
         { title: "local root", name: "jelly-moon-specimen" },
-        { title: "iu root", name: "jelly-fried-egg-specimen" },
-        { title: "mj root", name: "jelly-white-spotted-specimen" },
+        { title: "east root", name: "jelly-fried-egg-specimen" },
+        { title: "west root", name: "jelly-white-spotted-specimen" },
       ];
       for (const specimen of specimens) {
         await evaluate(

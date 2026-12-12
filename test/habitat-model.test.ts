@@ -13,7 +13,7 @@ const session = (id: string, overrides: Partial<SessionView> = {}): SessionView 
   id,
   title: `Session ${id}`,
   time: { created: 1_700_000_000_000, updated: 1_700_000_100_000 },
-  location: { directory: `/Users/mira/Code/${id}` },
+  location: { directory: `/work/${id}` },
   status: "idle",
   attention: { permissions: 0, questions: 0 },
   ...overrides,
@@ -134,17 +134,17 @@ describe("jelly species", () => {
     const model = projectFeed([
       group("empty", []),
       group("offline", [], { kind: "unavailable" }),
-      group("iu", [session("ses")]),
+      group("east", [session("ses")]),
     ]);
 
     expect(model.creatures).toHaveLength(1);
-    expect(byKey(model.creatures).get("iu:ses")?.species).toBe("white-spotted");
+    expect(byKey(model.creatures).get("east:ses")?.species).toBe("white-spotted");
   });
 
   test("a lone source at position zero is the moon jelly regardless of its id", () => {
-    const model = projectFeed(feed([session("ses")], "iu"));
+    const model = projectFeed(feed([session("ses")], "east"));
 
-    expect(byKey(model.creatures).get("iu:ses")?.species).toBe("moon");
+    expect(byKey(model.creatures).get("east:ses")?.species).toBe("moon");
   });
 
   test("reordering sources changes species without changing creature keys", () => {

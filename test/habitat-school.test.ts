@@ -333,7 +333,7 @@ describe("school singleton isolate", () => {
 
 describe("school placement", () => {
   const populations = (counts: ReadonlyArray<number>): SessionFeed =>
-    ["local", "iu", "mj"].map((id, source) => ({
+    ["local", "east", "west"].map((id, source) => ({
       id,
       health: { kind: "connected" },
       sessions: Array.from({ length: counts[source] ?? 0 }, (_, index) =>
@@ -435,7 +435,7 @@ describe("school placement", () => {
       const sourceByKey = new Map(
         model.creatures.map((creature) => [creature.key, creature.sourceID]),
       );
-      const arrivals = bodies.filter((body) => sourceByKey.get(body.key) === "mj");
+      const arrivals = bodies.filter((body) => sourceByKey.get(body.key) === "west");
       expect(arrivals).toHaveLength(48);
       const outerRadiusSquared = Math.max(
         ...bodies.map(({ position }) => position.x ** 2 + position.y ** 2),
@@ -460,14 +460,14 @@ describe("school species buckets", () => {
   const speciesFeed = (): SessionFeed => [
     { id: "local", health: { kind: "connected" }, sessions: [session("a"), session("b")] },
     {
-      id: "iu",
+      id: "east",
       health: { kind: "connected" },
       sessions: [
         session("a", { status: "running", attention: { permissions: 1, questions: 0 } }),
         session("b"),
       ],
     },
-    { id: "mj", health: { kind: "connected" }, sessions: [session("a"), session("b")] },
+    { id: "west", health: { kind: "connected" }, sessions: [session("a"), session("b")] },
   ];
 
   test("sources land in their species bucket with state and isolation", () => {
@@ -485,10 +485,10 @@ describe("school species buckets", () => {
 
     const friedKeys = Array.from({ length: 2 }, (_, slot) => school.keyAt(8, slot));
     const whiteKeys = Array.from({ length: 2 }, (_, slot) => school.keyAt(9, slot));
-    expect(new Set(friedKeys)).toEqual(new Set(["iu:a", "iu:b"]));
-    expect(new Set(whiteKeys)).toEqual(new Set(["mj:a", "mj:b"]));
-    const fried = "iu:a";
-    const white = "mj:a";
+    expect(new Set(friedKeys)).toEqual(new Set(["east:a", "east:b"]));
+    expect(new Set(whiteKeys)).toEqual(new Set(["west:a", "west:b"]));
+    const fried = "east:a";
+    const white = "west:a";
     const friedSlot = friedKeys.indexOf(fried);
     const whiteSlot = whiteKeys.indexOf(white);
 
@@ -536,7 +536,7 @@ describe("school species buckets", () => {
       projectFeed([
         { id: "empty", health: { kind: "connected" }, sessions: [] },
         { id: "empty-two", health: { kind: "connected" }, sessions: [] },
-        { id: "mj", health: { kind: "connected" }, sessions: [session("only")] },
+        { id: "west", health: { kind: "connected" }, sessions: [session("only")] },
       ]),
     );
     school.advance(0.4);

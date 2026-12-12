@@ -23,9 +23,9 @@ and upstream recovery keeps the last school without a transport notice.
 
 - `live` opens the development page, proves the empty tank is quiet, and
   renders the real fixture as seven animals with seven hidden session controls.
-- `jelly-variants` starts the `--variant-sources` fake, which serves local, iu,
-  and mj from one root and one child each. It checks six animals, 29 meshes, the
-  iu bodies in the fried-egg bucket and the mj bodies in the white-spotted
+- `jelly-variants` starts the `--variant-sources` fake, which serves local, east,
+  and west from one root and one child each. It checks six animals, 29 meshes, the
+  east bodies in the fried-egg bucket and the west bodies in the white-spotted
   bucket, that the board capture has lit pixels rather than a black frame, and
   the renderer backend on WebGPU. It captures the board and one specimen per
   species.
@@ -232,14 +232,12 @@ readable.
 ## Gotchas
 
 - The owned Chrome profile treats only its fixture UI origin as secure so the
-  clipboard API works on the runner's HTTP Tailscale address. Focus emulation
+  clipboard API works over HTTP. Focus emulation
   makes headless `:focus` match a focused browser window. Native Enter dispatch
   includes the carriage-return text, and Escape includes its virtual key code.
 
-- `dev:mock` binds Vite to `WEAVE_DEV_HOST` when set, otherwise to the Tailscale
-  IPv4 address when `tailscale ip -4` returns one, and to `127.0.0.1` otherwise.
-  The client helper sets `WEAVE_DEV_HOST=127.0.0.1` so its temporary runner never
-  listens on the tailnet. Read the URL from `DEV_READY`; do not assume port 5173.
+- `dev:mock` binds Vite to `WEAVE_DEV_HOST` or `127.0.0.1` by default.
+  Read the URL from `DEV_READY`; do not assume port 5173.
 - The runner uses ephemeral ports for Vite, control, server, and fake. Never
   point it at a user preview, OpenCode, or Tailscale listener.
 - Case changes are serial. Each session-changing case resets the fixture with

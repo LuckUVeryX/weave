@@ -64,7 +64,7 @@ test.each(["same bucket", "reentered phase buckets"])("picks published positions
   }
 });
 
-test.each(["iu", "mj"])("picks a %s body in its static species bucket", (source) => {
+test.each(["east", "west"])("picks a %s body in its static species bucket", (source) => {
   const scene = new THREE.Scene();
   const kreisel = new Kreisel(scene);
   const school = new School({
@@ -79,7 +79,7 @@ test.each(["iu", "mj"])("picks a %s body in its static species bucket", (source)
   const key = `${source}:moving`;
   try {
     const empties =
-      source === "iu"
+      source === "east"
         ? [{ id: "empty", sessions: [] }]
         : [
             { id: "empty-a", sessions: [] },
